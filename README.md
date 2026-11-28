@@ -9,20 +9,23 @@ It stays resident across recordings.
 
 ## Setup
 
-On an Apple Silicon Mac with `uv` and Python 3.12 available, run `npm run setup:mlx` from the linked plugin directory.
-Enable DSH's built-in **Voice input** bundle, link this checkout, and restart DSH if requested.
+On an Apple Silicon Mac, enable DSH's built-in **Voice input** bundle and install this plugin.
 In **Plugins → Voice input** (or the microphone setup button), select `Qwen3-ASR 1.7B (MLX, 8-bit)`
-and prepare the model (about 2.47 GB).
-If it was already selected before the migration, the saved provider ID still works.
+and click **Download and prepare**.
+The plugin installs its own Python and MLX dependencies if needed, downloads the model (about 2.47 GB), and warms it up.
+No terminal, Homebrew, or preinstalled Python is required.
+First-time setup needs access to GitHub, PyPI, and Hugging Face.
+Already working environments and downloaded model files are reused.
 
-The linked checkout keeps the model and Python environment in `.mlx-runtime/`, outside Git and the npm package.
+The plugin keeps its managed tools, model and Python environment in `.mlx-runtime/`, outside Git and the npm package.
 The previous ONNX cache is not read or removed.
 The worker uses the local MLX snapshot and disables remote model lookups.
 
 | Configuration | Default | Purpose |
 | --- | --- | --- |
-| `pythonPath` | `.mlx-runtime/venv/bin/python` in the plugin directory | Absolute path to a Python environment with the pinned MLX dependencies |
-| `modelDirectory` | `.mlx-runtime/model` in the plugin directory | Absolute path to the pinned MLX model files |
+| `runtimeDirectory` | `.mlx-runtime` in the plugin directory | Absolute path for plugin-managed files |
+| `pythonPath` | `venv/bin/python` under `runtimeDirectory` | Absolute path to an externally managed MLX Python environment. The plugin never installs into a configured override |
+| `modelDirectory` | `model` under `runtimeDirectory` | Absolute path to the pinned MLX model files |
 | `maxNewTokens` | `2048` | Maximum output tokens per recording |
 | `hotwords` | empty | Comma-separated prompt hints. Experimental and may leak into the transcript |
 
@@ -37,3 +40,5 @@ Run `npm test` for Host syntax and automated tests, and `npm pack --dry-run --js
 To execute the GPU integration test, set `QWEN3_MLX_FIXTURES` to the absolute path
 of the experiment's fixture directory containing the 2.19 s `brief.wav` and 104.84 s `long.wav`,
 then run `npm test` with the model and environment installed.
+Set `QWEN3_MLX_FRESH_SETUP` to the absolute path of `brief.wav` to also test the full fresh Prepare flow.
+This test downloads the model and runtime again into a temporary directory and removes it after the run.

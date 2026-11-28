@@ -24,7 +24,7 @@
     "index.js",
     "mlx-worker.js",
     "worker.py",
-    "setup-mlx.sh",
+    "mlx-runtime.js",
     "requirements-mlx.txt",
     "cordis.patch.yml",
     "locale/*.json",
@@ -35,8 +35,7 @@
     "licenses"
   ],
   "scripts": {
-    "setup:mlx": "sh setup-mlx.sh",
-    "test": "node --check index.js && node --check mlx-worker.js && sh -n setup-mlx.sh && node --test"
+    "test": "node --check index.js && node --check mlx-worker.js && node --check mlx-runtime.js && node --test"
   },
   "dsh": {
     "bundle": {

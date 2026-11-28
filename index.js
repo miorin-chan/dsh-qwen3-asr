@@ -1,5 +1,5 @@
-import { constants, createWriteStream } from 'node:fs'
-import { access, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { createWriteStream } from 'node:fs'
+import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -7,6 +7,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { MlxWorker } from './mlx-worker.js'
+import { installRuntime, runtimeReady } from './mlx-runtime.js'
 
 const PROVIDER_ID = 'qwen3-asr-1.7b'
 const PROVIDER_NAME = 'Qwen3-ASR 1.7B (MLX, 8-bit)'
@@ -54,8 +55,10 @@ async function matchesFile(path, bytes) {
 }
 
 class Preparation {
-  constructor({ pythonPath, modelDirectory, worker }) {
+  constructor({ pythonPath, runtimeDirectory, managedPython, modelDirectory, worker }) {
     this.pythonPath = pythonPath
+    this.runtimeDirectory = runtimeDirectory
+    this.managedPython = managedPython
     this.modelDirectory = modelDirectory
     this.worker = worker
     this.state = { phase: 'unprepared' }
@@ -105,9 +108,17 @@ class Preparation {
   async run(download, signal) {
     try {
       this.set({ phase: 'checking', step: 'check', startedAt: Date.now() })
-      await access(this.pythonPath, constants.X_OK).catch((error) => {
-        throw new Error('MLX Python is unavailable. Run npm run setup:mlx in the Qwen3-ASR plugin directory.', { cause: error })
-      })
+      if (process.platform !== 'darwin' || process.arch !== 'arm64') {
+        throw new Error('Qwen3-ASR MLX requires an Apple Silicon Mac')
+      }
+      if (!await this.runtimeReady(signal)) {
+        if (!this.managedPython) throw new Error('The configured pythonPath cannot run MLX on the Apple GPU')
+        if (!download) {
+          this.set({ phase: 'unprepared' })
+          return
+        }
+        await this.installRuntime(signal)
+      }
       signal.throwIfAborted()
       for (const [name, bytes] of MODEL_FILES) {
         const destination = join(this.modelDirectory, name)
@@ -130,6 +141,10 @@ class Preparation {
         : { phase: 'failed', message: error instanceof Error ? error.message : String(error) })
     }
   }
+
+  runtimeReady(signal) { return runtimeReady(this.pythonPath, signal) }
+
+  installRuntime(signal) { return installRuntime(this.runtimeDirectory, this.pythonPath, signal) }
 
   async download(name, totalBytes, destination, signal) {
     const partial = `${destination}.${randomUUID()}.part`
@@ -172,10 +187,11 @@ class Preparation {
 
 class Qwen3Provider {
   constructor(config) {
-    const modelDirectory = config.modelDirectory ?? join(RUNTIME, 'model')
-    const pythonPath = config.pythonPath ?? join(RUNTIME, 'venv', 'bin', 'python')
-    if (!isAbsolute(modelDirectory) || !isAbsolute(pythonPath)) {
-      throw new Error('Qwen3-ASR modelDirectory and pythonPath must be absolute paths')
+    const runtimeDirectory = config.runtimeDirectory ?? RUNTIME
+    const modelDirectory = config.modelDirectory ?? join(runtimeDirectory, 'model')
+    const pythonPath = config.pythonPath ?? join(runtimeDirectory, 'venv', 'bin', 'python')
+    if (![runtimeDirectory, modelDirectory, pythonPath].every(isAbsolute)) {
+      throw new Error('Qwen3-ASR runtimeDirectory, modelDirectory and pythonPath must be absolute paths')
     }
     this.hotwords = (config.hotwords ?? '').split(',').map((word) => word.trim()).filter(Boolean)
     this.worker = new MlxWorker({
@@ -185,7 +201,9 @@ class Qwen3Provider {
         this.preparation.set(error ? { phase: 'failed', message: error.message } : { phase: 'standby' })
       },
     })
-    this.preparation = new Preparation({ pythonPath, modelDirectory, worker: this.worker })
+    this.preparation = new Preparation({
+      pythonPath, runtimeDirectory, managedPython: config.pythonPath == null, modelDirectory, worker: this.worker,
+    })
     this.info = {
       id: PROVIDER_ID,
       name: PROVIDER_NAME,
@@ -193,7 +211,7 @@ class Qwen3Provider {
       languages: LANGUAGES,
       downloadSources: ['https://huggingface.co'],
       setupEstimate: {
-        recommendedDiskBytes: 3_000_000_000,
+        recommendedDiskBytes: 3_500_000_000,
         expectedMemoryBytes: 4_600_000_000,
         minimumMinutes: 1,
         maximumMinutes: 30,

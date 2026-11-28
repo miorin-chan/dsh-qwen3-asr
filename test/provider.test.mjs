@@ -18,11 +18,12 @@ test('registers the existing voice provider ID and unregisters on disposal', asy
           return async () => { providers.delete(provider.info.id) }
         },
       },
-    }, { modelDirectory, pythonPath: process.execPath })
+    }, { modelDirectory, runtimeDirectory: modelDirectory })
     const provider = providers.get('qwen3-asr-1.7b')
     assert.equal(provider.info.location, 'host-local')
     await provider.inspect()
-    assert.equal(provider.preparation.snapshot().phase, 'unprepared')
+    const supported = process.platform === 'darwin' && process.arch === 'arm64'
+    assert.equal(provider.preparation.snapshot().phase, supported ? 'unprepared' : 'failed')
     await dispose()
     assert.equal(providers.size, 0)
   } finally {
@@ -42,7 +43,7 @@ test('transcribe removes only a leading Qwen3-ASR language header', async (t) =>
         return async () => {}
       },
     },
-  }, { modelDirectory, pythonPath: process.execPath })
+  }, { modelDirectory, runtimeDirectory: modelDirectory })
   await provider.inspect()
   t.mock.method(provider.preparation, 'snapshot', () => ({ phase: 'ready' }))
   let raw
