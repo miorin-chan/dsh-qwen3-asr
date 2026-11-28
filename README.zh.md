@@ -1,11 +1,11 @@
 # 语音输入（Qwen3-ASR）
 
-为 DeepSeek Harness 的语音输入增加可选的本地 Qwen3-ASR 1.7B（INT8）转写引擎。
-解码在独立 CPU 子进程中运行，保留现有录音与转写界面。
+在 Apple Silicon 的 GPU 上使用 MLX Audio 运行 Qwen3-ASR 1.7B（8-bit）。
+沿用 DSH 现有录音界面，录完后整段转写，不上传音频，不提供实时字幕。
 
-源码安装先运行 `pnpm install --frozen-lockfile`，然后在 DSH 中启用原生「语音输入」插件并链接本目录。
-在「设置 → 语音输入」选择 `Qwen3-ASR 1.7B (INT8)`，首次使用前按提示准备约 2.4 GB 的模型。
-已缓存模型不会因为仓库迁移而重新下载。
+在本目录运行 `npm run setup:mlx`（需要 `uv` 和 Python 3.12），启用 DSH 原生「语音输入」后链接本目录。
+在「插件 → 语音输入」（也可从麦克风的设置按钮进入）选择 `Qwen3-ASR 1.7B (MLX, 8-bit)`，首次需要准备约 2.47 GB 的模型。
+原先已选择千问的设置会保留。模型和 Python 环境放在 `.mlx-runtime/`，旧 ONNX 缓存不读取、不删除。
+独立进程在准备阶段加载模型并预热一次，随后保持常驻。
 
-当前仅在 Apple Silicon 的 DSH Desktop 验证。音频在录完后转写，不提供实时字幕。
-配置和本地检查见 [English README](README.md)，产品边界见 [设计](DESIGN.md)。
+配置和测试命令见 [English README](README.md)，产品边界见 [设计](DESIGN.md)。

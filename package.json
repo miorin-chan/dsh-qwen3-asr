@@ -22,7 +22,10 @@
     "DESIGN.md",
     "docs/README.md",
     "index.js",
-    "worker.cjs",
+    "mlx-worker.js",
+    "worker.py",
+    "setup-mlx.sh",
+    "requirements-mlx.txt",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -32,10 +35,8 @@
     "licenses"
   ],
   "scripts": {
-    "test": "node --check index.js && node --check worker.cjs && node --test"
-  },
-  "dependencies": {
-    "sherpa-onnx-node": "2.0.3"
+    "setup:mlx": "sh setup-mlx.sh",
+    "test": "node --check index.js && node --check mlx-worker.js && sh -n setup-mlx.sh && node --test"
   },
   "dsh": {
     "bundle": {

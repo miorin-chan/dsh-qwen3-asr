@@ -1,3 +1,5 @@
 node_modules/
+.mlx-runtime/
+__pycache__/
 *.tgz
 .DS_Store

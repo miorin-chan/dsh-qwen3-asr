@@ -1,5 +1,8 @@
 # Voice input (Qwen3-ASR)
 
-Adds Qwen3-ASR 1.7B (INT8) to the existing Voice input settings.
-The model runs on the DSH host. Prepare about 2.4 GB of model files before the first recording.
-Transcription starts after you stop recording.
+Transcribes recordings locally on Apple Silicon with Qwen3-ASR 1.7B via MLX Audio.
+The recorder works as before.
+
+Run `npm run setup:mlx` in the plugin directory and select `Qwen3-ASR 1.7B (MLX, 8-bit)` in **Plugins → Voice input**.
+Prepare about 2.47 GB of model files.
+The process warms up before it reports ready, then stays loaded for later recordings.
