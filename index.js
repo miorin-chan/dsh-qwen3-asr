@@ -50,6 +50,23 @@ function wavSeconds(audio) {
   return audio.byteLength > 44 ? (audio.byteLength - 44) / 32_000 : 0
 }
 
+// Auto detection can emit any Qwen3-ASR language, not just the selectable ones.
+const MODEL_LANGUAGE_LABELS = new Set([
+  'Chinese', 'English', 'Cantonese', 'Arabic', 'German', 'French', 'Spanish',
+  'Portuguese', 'Indonesian', 'Italian', 'Korean', 'Russian', 'Thai', 'Vietnamese',
+  'Japanese', 'Turkish', 'Hindi', 'Malay', 'Dutch', 'Swedish', 'Danish', 'Finnish',
+  'Polish', 'Czech', 'Filipino', 'Persian', 'Greek', 'Romanian', 'Hungarian',
+  'Macedonian', 'None',
+])
+
+function transcriptText(raw) {
+  const text = String(raw ?? '').trim()
+  const header = /^language[ \t]+([A-Za-z]+)[ \t\r\n]*<asr_text>/.exec(text)
+  return header && MODEL_LANGUAGE_LABELS.has(header[1])
+    ? text.slice(header[0].length).trimStart()
+    : text
+}
+
 class Preparation {
   /** @param {string} modelDirectory */
   constructor(modelDirectory) {
@@ -403,7 +420,7 @@ class Qwen3Provider {
         hotwords: this.hotwords,
       }, signal)
       return {
-        text: String(result.text ?? '').trim(),
+        text: transcriptText(result.text),
         audioSeconds: wavSeconds(input.audio),
         inferenceSeconds: (performance.now() - started) / 1000,
       }
