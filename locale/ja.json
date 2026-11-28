@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "音声入力（Qwen3-ASR）",
+    "description": "Qwen3-ASR 1.7B で録音をローカルで文字起こしします。"
+  }
+}

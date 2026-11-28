@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <!-- DSH Voice input waveform (MIT) and a vector adaptation of the Qwen3-ASR mark. See THIRD-PARTY-NOTICES.md. -->
+  <defs>
+    <linearGradient id="voice-wave" x1="8.24602" y1="16.4083" x2="32.5611" y2="22.9699" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#67C7FE"/>
+      <stop offset="1" stop-color="#3F77D8"/>
+    </linearGradient>
+    <linearGradient id="qwen-mark" x1="273" y1="34" x2="73" y2="287" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7579F2"/>
+      <stop offset="1" stop-color="#5728D9"/>
+    </linearGradient>
+  </defs>
+  <path d="M23.7324 8.77148V27.2295L21.2324 27.2285V8.77051L23.7324 8.77148ZM14.6797 10.7715L14.6787 25.2295L12.1787 25.2285L12.1797 10.7705L14.6797 10.7715ZM19.3926 22.4131H16.8926V13.5859H19.3926V22.4131ZM10.0625 20.708H7.5625V15.291H10.0625V20.708ZM28.4375 20.708H25.9375V15.291H28.4375V20.708Z" fill="url(#voice-wave)"/>
+  <g transform="translate(24 22) scale(.034)">
+    <path d="M112 2H160L182 39H267L291 82L269 121L311 193L287 237H245L203 309H151L131 273H46L22 230L43 193L0 120L25 76H68Z" fill="url(#qwen-mark)"/>
+    <path d="M113 11L135 47L114 83H283L262 119H92L73 82ZM30 83H71L150 228L131 265H51L72 229H113ZM137 267L218 124H261L302 193H261L240 156L156 302Z" fill="#fff"/>
+  </g>
+</svg>

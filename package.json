@@ -1,0 +1,45 @@
+{
+  "name": "@miorin/dsh-qwen3-asr",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Transcribe recordings locally with Qwen3-ASR 1.7B.",
+  "license": "MIT",
+  "main": "index.js",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+  },
+  "files": [
+    "README.md",
+    "AGENTS.md",
+    "AGENTS.local.md",
+    "DESIGN.md",
+    "docs/README.md",
+    "index.js",
+    "worker.cjs",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "docs/*.md",
+    "README.zh.md",
+    "THIRD-PARTY-NOTICES.md",
+    "licenses"
+  ],
+  "scripts": {
+    "test": "node --check index.js && node --check worker.cjs && node --test"
+  },
+  "dependencies": {
+    "sherpa-onnx-node": "2.0.3"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

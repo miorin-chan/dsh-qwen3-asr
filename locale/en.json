@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Voice input (Qwen3-ASR)",
+    "description": "Transcribe recordings locally with Qwen3-ASR 1.7B.",
+    "detail": "docs/DETAIL.en.md"
+  }
+}
