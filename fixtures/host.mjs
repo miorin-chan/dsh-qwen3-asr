@@ -20,7 +20,7 @@ export async function mount(config = {}, records = new Map()) {
     speechToText,
     sandboxPolicy: { resolve: () => ({ mode: 'workspace-write' }) },
     effect(init) { effects.push(init()) },
-    inject(_, init) { init(ctx) },
+    inject(names, init) { if (names.every(name => name in ctx)) init(ctx) },
     storageDomain: {
       async open({ tables }) {
         return {

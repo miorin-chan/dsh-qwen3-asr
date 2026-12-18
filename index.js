@@ -7,6 +7,7 @@ import { MlxWorker } from './mlx-worker.js'
 import { installRuntime, runtimeReady } from './mlx-runtime.js'
 import { MODELS, ModelStore } from './models.js'
 import { cleanTranscript } from './cleanup.js'
+import { registerGlossary } from './glossary-host.js'
 import { openPreferences, registerManager } from './manager.js'
 
 const LANGUAGES = ['auto', 'zh', 'en', 'yue', 'ja', 'ko']
@@ -301,4 +302,5 @@ export async function apply(ctx, config = {}) {
     }
   })
   registerManager(ctx, provider)
+  registerGlossary(ctx)
 }

@@ -26,6 +26,8 @@
     "manager.js",
     "models.js",
     "cleanup.js",
+    "glossary.js",
+    "glossary-host.js",
     "glossary-source.js",
     "case-police.json",
     "lobe-names.json",
