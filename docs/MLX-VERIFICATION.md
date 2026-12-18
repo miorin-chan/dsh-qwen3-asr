@@ -35,8 +35,8 @@
 ### 复测入口
 
 - [切换测试](../test/switch-live.test.mjs) 使用 `QWEN3_SWITCH_FIXTURES` 指向独立样本目录。
-  放入 `brief.wav`，用 [ModelStore](../models.js) 将 `MODELS.slice(1)` 的快照下载到该目录的 `runtime` 下。
-  原版权重和 Python 从插件现有的 `.mlx-runtime` 读取。
+  放入 `brief.wav`，用 [ModelStore](../models.js) 将 `MLX_MODELS.slice(1)` 的快照下载到该目录的 `runtime` 下。
+  原版权重和 Python 从插件现有的 `.mlx-runtime` 读取，也可以用 `QWEN3_MLX_LEGACY` 指定原版权重目录。
 - [原生服务测试](../test/dsh-live.test.mjs) 使用同一目录作为 `QWEN3_DSH_FIXTURES`。
   其中 `canonical/brief.wav` 应为标准 44 字节头的 16 kHz 单声道 PCM16 WAV。
   在 DSH 安装包的 Node 运行时执行，`DSH_INSTALL_DIR` 指向已安装的 DSH 包目录。

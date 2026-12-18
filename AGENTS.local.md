@@ -4,7 +4,8 @@
 
 - 使用说明维护在 [README.md](README.md) 和 [README.zh.md](README.zh.md)，产品设计入口是 [DESIGN.md](DESIGN.md)。
   实现资料由 [docs/README.md](docs/README.md) 索引。
-- JavaScript Host 入口为 [index.js](index.js)，MLX 推理在常驻 Python 子进程 [worker.py](worker.py) 内运行。
+- JavaScript Host 入口为 [index.js](index.js)，[runtime.js](runtime.js) 按主机选择并准备运行环境。
+  [worker.js](worker.js) 管理常驻 Python 子进程 [worker.py](worker.py)，执行 MLX 或 ONNX 推理。
   [manager.js](manager.js) 管理模型选择与操作权限，[models.js](models.js) 维护固定版本、文件大小与 SHA-256 校验。
   模型设置面板以 [panel.js](panel.js) 为入口，经 `npm run build` 打包为 `client.js`，构建产物不进 Git。
   后续 TypeScript 迁移独立进行。
