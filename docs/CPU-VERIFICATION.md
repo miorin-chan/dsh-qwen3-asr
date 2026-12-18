@@ -6,12 +6,33 @@
 [平台测试](../test/platform.test.mjs)逐一检查六种组合的模型列表、工具参数、Python 路径和安装包摘要校验。
 未支持的架构、musl 和 glibc 2.27 以下的主机不注册语音引擎。
 
+### GitHub Actions 原生主机
+
+[首轮检查](https://github.com/miorin-chan/dsh-qwen3-asr/actions/runs/50388964470)中，
+两种 Windows 主机完成转写后，清理临时目录时仍有进程占用 `python.exe`。
+现在空闲进程读到输入结束后正常退出。
+[修复后复测](https://github.com/miorin-chan/dsh-qwen3-asr/actions/runs/50389712144)基于 `d751fc2`，
+五个平台分别通过 28 项离线检查和一项从空目录安装、转写、退出及清理测试。
+
+| 主机 | 进程架构 | 0.6B Q8 推理耗时 |
+| --- | --- | ---: |
+| Windows | x64 | 7.91 秒 |
+| Windows 11 | ARM64 | 6.11 秒 |
+| Ubuntu 24.04 | x64 | 8.26 秒 |
+| Ubuntu 24.04 | ARM64 | 4.66 秒 |
+| macOS 15 | Intel x64 | 21.40 秒 |
+
+每次转写使用同一段 16.45 秒的粤语录音，检查结果中是否包含「香港」和「多謝」或「多谢」。
+表中为预热后的单次推理耗时，不含下载和安装。
+1.7B、长录音和 MLX 的验证范围见下文。
+
+### 本机与虚拟机
+
 | 环境 | 已验证的范围 |
 | --- | --- |
 | macOS ARM64，Apple M5 Pro | 强制 CPU 模式，空目录自动安装、粤语短片、两款模型切换、中英长录音、进程恢复及 DSH 原生语音控制器。默认 MLX 路径另测五款模型 |
-| macOS x64，Rosetta | x64 Node 24.15.0 自动安装运行库和 0.6B 模型，粤语样本通过。未使用 Intel 实机 |
+| macOS x64，Rosetta | x64 Node 24.15.0 自动安装运行库和 0.6B 模型，粤语样本通过 |
 | Debian 13 ARM64、x64 | 两台断网 QEMU 虚拟机，glibc 2.41。各通过 26 项离线测试，0.6B 预热并识别出「今天下午三点开会」。预先放入安装包和权重，未在虚拟机内联网下载 |
-| Windows x64、ARM64 | 已核对安装包、压缩包内路径及 CPython 3.12 对应的 wheel。尚未在 Windows 执行安装或转写 |
 
 在 DSH Desktop `0.3.0-rc.4` 的 Node 运行时串行执行全部 38 项测试，均通过。
 在一次性 Cordis 上下文中，MLX 和 ONNX 均通过原生语音控制器转写、切换模型、重载恢复选择、访客拒绝和停用卸载测试。

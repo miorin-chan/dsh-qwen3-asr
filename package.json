@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-qwen3-asr",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Transcribe speech locally with Qwen3-ASR on macOS, Windows and Linux.",
   "license": "MIT",
@@ -17,6 +17,7 @@
   },
   "files": [
     "README.md",
+    "CHANGELOG.md",
     "AGENTS.md",
     "AGENTS.local.md",
     "DESIGN.md",

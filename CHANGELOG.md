@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 — 2026-12-18
 
 - Transcribe locally on Windows, Linux and Intel Macs with Qwen3-ASR 0.6B or 1.7B on the CPU.
-  Apple Silicon keeps MLX by default.
-  The model panel and agent tool list the models for the current host.
+  Apple Silicon uses MLX by default and supports CPU inference with `cpuOnly`.
+- Show the models available on the current host in the model panel and agent tool.
+- Let idle Python workers exit cleanly so Windows can release the runtime files when Qwen stops.
 
 ## 0.1.0 — 2026-12-18
 
