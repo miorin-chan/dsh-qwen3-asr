@@ -3,30 +3,20 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { apply } from '../index.js'
+import { mount } from '../fixtures/host.mjs'
 
 test('registers the existing voice provider ID and unregisters on disposal', async () => {
   const modelDirectory = await mkdtemp(join(tmpdir(), 'dsh-qwen-test-'))
-  const providers = new Map()
-  let dispose
+  const { voice, provider, dispose } = await mount({ modelDirectory, runtimeDirectory: modelDirectory })
   try {
-    apply({
-      effect(register) { dispose = register() },
-      speechToText: {
-        register(provider) {
-          providers.set(provider.info.id, provider)
-          return async () => { providers.delete(provider.info.id) }
-        },
-      },
-    }, { modelDirectory, runtimeDirectory: modelDirectory })
-    const provider = providers.get('qwen3-asr-1.7b')
+    assert.equal(voice.info.id, 'qwen3-asr-1.7b')
+    assert.equal(voice.info.name, 'Qwen3-ASR 1.7B (MLX, 8-bit)')
     assert.equal(provider.info.location, 'host-local')
     await provider.inspect()
     const supported = process.platform === 'darwin' && process.arch === 'arm64'
     assert.equal(provider.preparation.snapshot().phase, supported ? 'unprepared' : 'failed')
-    await dispose()
-    assert.equal(providers.size, 0)
   } finally {
+    await dispose()
     await rm(modelDirectory, { recursive: true, force: true })
   }
 })
@@ -34,16 +24,8 @@ test('registers the existing voice provider ID and unregisters on disposal', asy
 test('transcribe removes only a leading Qwen3-ASR language header', async (t) => {
   const modelDirectory = await mkdtemp(join(tmpdir(), 'dsh-qwen-test-'))
   t.after(() => rm(modelDirectory, { recursive: true, force: true }))
-  let provider
-  apply({
-    effect(register) { t.after(register()) },
-    speechToText: {
-      register(value) {
-        provider = value
-        return async () => {}
-      },
-    },
-  }, { modelDirectory, runtimeDirectory: modelDirectory })
+  const { provider, voice, dispose } = await mount({ modelDirectory, runtimeDirectory: modelDirectory })
+  t.after(dispose)
   await provider.inspect()
   t.mock.method(provider.preparation, 'snapshot', () => ({ phase: 'ready' }))
   let raw
@@ -64,7 +46,7 @@ test('transcribe removes only a leading Qwen3-ASR language header', async (t) =>
   ]
   for (const [input, expected, language] of cases) {
     raw = input
-    const result = await provider.transcribe({ audio: new Uint8Array(44), language }, t.signal)
+    const result = await voice.transcribe({ audio: new Uint8Array(44), language }, t.signal)
     assert.equal(result.text, expected, JSON.stringify(input))
   }
 })

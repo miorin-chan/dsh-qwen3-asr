@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { mount } from '../fixtures/host.mjs'
+import { MODELS } from '../models.js'
+
+const [legacy, other, small, tiny, formal] = MODELS
+const audio = new Uint8Array(44)
+const defaults = { language: 'auto', audio }
+const turn = () => new Promise(resolve => setImmediate(resolve))
+
+async function fixture(t) {
+  const root = await mkdtemp(join(tmpdir(), 'qwen-manager-'))
+  const host = await mount({ runtimeDirectory: root })
+  t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true }) })
+  const { voice, tool } = host
+  await Promise.all(voice.models.map(entry => entry.inspect()))
+  const { runtime } = voice
+  const installed = new Set()
+  t.mock.method(runtime, 'check', async () => true)
+  t.mock.method(runtime.store, 'inspect', async model => {
+    const complete = installed.has(model)
+    return { complete, bytes: complete ? model.bytes : 0, removable: complete }
+  })
+  t.mock.method(runtime.store, 'remove', async (model, guard) => { guard(); installed.delete(model) })
+  const recognizer = model => voice.models.find(item => item.model === model)
+  const available = (...models) => {
+    for (const model of models) {
+      installed.add(model)
+      const item = recognizer(model)
+      item.preparation.set({ phase: 'standby' })
+      t.mock.method(item.worker, 'ensureStarted', async () => {})
+    }
+  }
+  const invoke = async args => JSON.parse(await tool.execute(args, { signal: t.signal }))
+  return { ...host, invoke, available, recognizer, installed, runtime }
+}
+
+test('the owner route and agent share a catalog, validate inputs and reserve deletion for the UI', async t => {
+  const { request, route, ctx, voice, invoke, installed, available } = await fixture(t)
+  const initial = await request()
+  assert.equal(initial.models.length, MODELS.length)
+  assert.deepEqual(initial.models.filter(m => m.active).map(m => m.id), [small.id])
+  assert.equal(initial.using, false)
+  assert.equal(initial.cleanup, false)
+  assert.deepEqual(await invoke({ action: 'list' }), initial)
+  assert.equal((await route.fetch(new Request('http://localhost' + route.path, { method: 'POST', body: '{}' }))).status, 415)
+  for (const body of [{}, { action: 'select', id: '../' }, { action: 'cleanup', enabled: 'yes' }, { action: 'erase' }]) {
+    assert.equal((await request(body, 400)).error, 'invalid')
+  }
+  assert.throws(() => voice.preparation.prepare({ downloadSource: 'https://elsewhere.invalid' }), /Unknown/)
+  assert.equal((await request({ action: 'select', id: tiny.id }, 409)).error, 'prepare')
+  await assert.rejects(invoke({ action: 'cleanup', enabled: true }), /plugin page/)
+  ctx.sandboxPolicy.resolve = () => ({ mode: 'danger-full-access' })
+  assert.deepEqual(await invoke({ action: 'cleanup', enabled: true }), await request())
+  available(small, tiny)
+  assert.equal((await invoke({ action: 'use', id: small.id })).using, true)
+  assert.equal((await request({ action: 'use', id: tiny.id }, 409)).error, 'changed')
+  const removal = { action: 'remove', id: tiny.id, confirmBytes: tiny.bytes }
+  await assert.rejects(invoke(removal), /Unknown operation/)
+  assert.equal((await request({ ...removal, confirmBytes: 1 }, 409)).error, 'protected')
+  assert.equal((await request({ action: 'remove', id: small.id, confirmBytes: small.bytes }, 409)).error, 'busy')
+  assert.ok(installed.has(small) && installed.has(tiny))
+  await request(removal)
+  assert.deepEqual([...installed], [small])
+})
+
+test('automatic cleanup is opt-in, leaves metadata and risky edits alone, and pins options per recording', async t => {
+  const { available, request, voice } = await fixture(t)
+  available(small, formal)
+  const source = { text: 'language Chinese<asr_text>呃，我想，我想查看会话。', inferenceSeconds: .12, audioSeconds: 2 }
+  const transcribe = t.mock.method(voice.active.worker, 'transcribe', async () => source)
+  assert.equal((await voice.transcribe(defaults, t.signal)).text, '呃，我想，我想查看会话。')
+  await request({ action: 'cleanup', enabled: true })
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: '我想查看会话。' })
+  assert.equal(transcribe.mock.calls[0].arguments[0].language, null)
+  await request({ action: 'select', id: formal.id })
+  assert.deepEqual(voice.info.languages, ['auto', 'zh'])
+  const text = '先提交，不对，先别提交，等我确认。'
+  const call = t.mock.method(voice.active.worker, 'transcribe', async () => ({ text }))
+  assert.equal((await voice.transcribe(defaults, t.signal)).text, text)
+  assert.equal(call.mock.calls[0].arguments[0].language, 'zh')
+})
+
+test('switch waits for ongoing inference, and failed warmup leaves the previous selection usable', async t => {
+  const { voice, request, recognizer, runtime, available, records } = await fixture(t)
+  available(small, tiny, other)
+  const release = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  t.mock.method(voice.active.worker, 'transcribe', async () => { started.resolve(); return release.promise })
+  const recording = voice.transcribe(defaults, t.signal)
+  await started.promise
+  const switchModel = request({ action: 'select', id: tiny.id })
+  await turn()
+  assert.equal(voice.active.model, small)
+  assert.equal((await request({ action: 'cleanup', enabled: true }, 409)).error, 'busy')
+  assert.equal((await request()).models.find(m => m.active).removable, false)
+  release.resolve({ text: '原模型' })
+  assert.equal((await recording).text, '原模型')
+  assert.equal((await switchModel).using, false)
+  assert.equal(voice.active.model, tiny)
+  assert.equal(runtime.current.model, tiny)
+  recognizer(other).worker.ensureStarted.mock.mockImplementation(async () => { throw new Error('Load failed') })
+  const failed = await request({ action: 'select', id: other.id }, 409)
+  assert.equal(failed.error, 'failed')
+  assert.equal(failed.catalog.models.find(m => m.id === other.id).phase, 'failed')
+  assert.equal(voice.active.model, tiny)
+  assert.equal(records.get('voice').model, tiny.id)
+  t.mock.method(voice.active.worker, 'transcribe', async () => ({ text: '仍可使用。' }))
+  assert.equal((await voice.transcribe(defaults, t.signal)).text, '仍可使用。')
+})
+
+test('downloading another model does not interrupt, replace or notify the selected recognizer', {
+  skip: process.platform !== 'darwin' || process.arch !== 'arm64', timeout: 5_000,
+}, async t => {
+  const { voice, runtime, available, request, ctx, invoke, installed, recognizer } = await fixture(t)
+  available(small)
+  const started = Promise.withResolvers()
+  const download = t.mock.method(runtime.store, 'download', async (model, signal, report) => {
+    report({ completedBytes: 27, totalBytes: 300, resource: 'model.safetensors' })
+    started.resolve()
+    await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+    signal.throwIfAborted()
+  })
+  t.mock.method(voice.active.worker, 'transcribe', async () => ({ text: '同时录音。' }))
+  await voice.transcribe(defaults, t.signal)
+  const listener = t.mock.fn()
+  t.after(voice.preparation.subscribe(listener))
+  ctx.sandboxPolicy.resolve = () => ({ mode: 'danger-full-access' })
+  const body = { action: 'prepare', id: legacy.id }
+  await invoke(body)
+  await started.promise
+  const progress = await request(body)
+  assert.ok(progress.busy && progress.models[0].preparing)
+  assert.equal(progress.models[0].completed, 27)
+  assert.equal(download.mock.callCount(), 1)
+  assert.equal((await request({ ...body, id: tiny.id }, 409)).error, 'busy')
+  assert.equal((await voice.transcribe(defaults, t.signal)).text, '同时录音。')
+  const cancelled = await request({ action: 'cancel', id: legacy.id })
+  assert.equal(cancelled.models[0].phase, 'cancelled')
+  assert.ok(!cancelled.busy)
+  download.mock.mockImplementation(async model => { installed.add(model) })
+  await request(body)
+  await recognizer(legacy).inspect()
+  assert.equal((await request()).models[0].phase, 'standby')
+  assert.equal(voice.active.model, small)
+  assert.equal(runtime.current.model, small)
+  assert.equal(listener.mock.callCount(), 0)
+})
+
+test('rechecks the DSH choice just before deleting files', async t => {
+  const { request, available, ctx, runtime, installed } = await fixture(t)
+  available(small)
+  runtime.store.remove.mock.mockImplementation(async (model, guard) => {
+    ctx.speechToText.configure({ providerId: legacy.id })
+    guard()
+    installed.delete(model)
+  })
+  const result = await request({ action: 'remove', id: small.id, confirmBytes: small.bytes }, 409)
+  assert.equal(result.error, 'busy')
+  assert.ok(installed.has(small))
+  assert.equal(result.catalog.models.find(m => m.active).removable, false)
+})

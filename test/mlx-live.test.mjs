@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { apply } from '../index.js'
+import { mount } from '../fixtures/host.mjs'
 
 const fixtures = process.env.QWEN3_MLX_FIXTURES
 
@@ -10,24 +10,18 @@ test('warms one resident MLX process, then transcribes first, repeated and long 
   skip: !fixtures && 'set QWEN3_MLX_FIXTURES to an absolute path containing brief.wav and long.wav',
   timeout: 90_000,
 }, async (t) => {
-  let provider
-  apply({
-    effect(register) { t.after(register()) },
-    speechToText: {
-      register(value) {
-        provider = value
-        return async () => {}
-      },
-    },
-  })
+  const { provider, dispose } = await mount()
+  t.after(dispose)
   const phases = [provider.preparation.snapshot().phase]
   t.after(provider.preparation.subscribe(() => phases.push(provider.preparation.snapshot().phase)))
   const boot = performance.now()
   await provider.inspect()
+  provider.preparation.prepare()
+  await provider.inspect()
   const bootSeconds = (performance.now() - boot) / 1000
   const readiness = provider.preparation.snapshot()
   assert.equal(readiness.phase, 'ready', JSON.stringify(readiness))
-  assert.deepEqual(phases, ['checking', 'loading', 'ready'])
+  assert.deepEqual(phases, ['checking', 'standby', 'checking', 'loading', 'ready'])
   const pid = provider.worker.session.child.pid
   const brief = await readFile(join(fixtures, 'brief.wav'))
   const long = await readFile(join(fixtures, 'long.wav'))

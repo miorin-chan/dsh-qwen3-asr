@@ -3,28 +3,19 @@ import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { apply } from '../index.js'
+import { mount } from '../fixtures/host.mjs'
 
 const supported = process.platform === 'darwin' && process.arch === 'arm64'
 const fixture = process.env.QWEN3_MLX_FRESH_SETUP
 
-function mount(config) {
-  let provider, dispose
-  apply({
-    effect(register) { dispose = register() },
-    speechToText: { register(value) { provider = value; return async () => {} } },
-  }, config)
-  return { provider, dispose }
-}
-
 test('an empty runtime waits for Prepare and joins repeated clicks', { skip: !supported, timeout: 5_000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'qwen-prepare-test-'))
-  const { provider, dispose } = mount({ runtimeDirectory: join(dir, 'runtime') })
+  const { provider, dispose } = await mount({ runtimeDirectory: join(dir, 'runtime') })
   t.after(async () => { await dispose(); await rm(dir, { recursive: true, force: true }) })
   await provider.inspect()
   assert.equal(provider.preparation.snapshot().phase, 'unprepared')
   await assert.rejects(access(join(dir, 'runtime')), { code: 'ENOENT' })
-  const setup = t.mock.method(provider.preparation, 'installRuntime', async (signal) => {
+  const setup = t.mock.method(provider.runtime, 'install', async (signal) => {
     await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }))
     signal.throwIfAborted()
   })
@@ -48,7 +39,7 @@ test('an empty runtime waits for Prepare and joins repeated clicks', { skip: !su
 test('Prepare never modifies an externally managed Python override', { skip: !supported }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'qwen-prepare-test-'))
   const runtimeDirectory = join(dir, 'runtime')
-  const { provider, dispose } = mount({ runtimeDirectory, pythonPath: join(dir, 'missing-python') })
+  const { provider, dispose } = await mount({ runtimeDirectory, pythonPath: join(dir, 'missing-python') })
   t.after(async () => { await dispose(); await rm(dir, { recursive: true, force: true }) })
   await provider.inspect()
   provider.preparation.prepare()
@@ -63,7 +54,7 @@ test('Prepare installs MLX from scratch, warms it, and transcribes offline', {
   timeout: 25 * 60_000,
 }, async (t) => {
   const dir = await mkdtemp(join(process.env.QWEN3_SETUP_SCRATCH ?? tmpdir(), 'qwen-mlx-fresh-'))
-  const { provider, dispose } = mount({ runtimeDirectory: dir })
+  const { provider, dispose } = await mount({ runtimeDirectory: dir })
   t.after(async () => { await dispose(); await rm(dir, { recursive: true, force: true }) })
   await provider.inspect()
   assert.equal(provider.preparation.snapshot().phase, 'unprepared')

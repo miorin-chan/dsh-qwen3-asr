@@ -1,33 +1,19 @@
-import { createWriteStream } from 'node:fs'
-import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { Readable } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { MlxWorker } from './mlx-worker.js'
 import { installRuntime, runtimeReady } from './mlx-runtime.js'
+import { MODELS, ModelStore } from './models.js'
+import { cleanTranscript } from './cleanup.js'
+import { openPreferences, registerManager } from './manager.js'
 
-const PROVIDER_ID = 'qwen3-asr-1.7b'
-const PROVIDER_NAME = 'Qwen3-ASR 1.7B (MLX, 8-bit)'
 const LANGUAGES = ['auto', 'zh', 'en', 'yue', 'ja', 'ko']
-const MODEL_BASE = 'https://huggingface.co/mlx-community/Qwen3-ASR-1.7B-8bit/resolve/a8379a2e2f9e313c9292cdf1af4055ab56d50d55/'
-const MODEL_FILES = [
-  ['chat_template.json', 1_161],
-  ['config.json', 7_188],
-  ['generation_config.json', 142],
-  ['merges.txt', 1_671_853],
-  ['model.safetensors.index.json', 78_968],
-  ['preprocessor_config.json', 330],
-  ['tokenizer_config.json', 12_487],
-  ['vocab.json', 2_776_833],
-  ['model.safetensors', 2_463_307_541],
-]
 const RUNTIME = fileURLToPath(new URL('./.mlx-runtime/', import.meta.url))
+const SOURCE = 'https://huggingface.co'
 
-// MLX normally removes metadata. Defend the final text boundary as well, e.g. if
-// a language-forced request returns a header rather than plain transcription.
+// Strip only a recognized Qwen language header, never a literal tag within dictation.
 const MODEL_LANGUAGE_LABELS = new Set([
   'Chinese', 'English', 'Cantonese', 'Arabic', 'German', 'French', 'Spanish',
   'Portuguese', 'Indonesian', 'Italian', 'Korean', 'Russian', 'Thai', 'Vietnamese',
@@ -44,23 +30,69 @@ function transcriptText(raw) {
     : text
 }
 
-async function matchesFile(path, bytes) {
-  try {
-    const info = await stat(path)
-    return info.isFile() && info.size === bytes
-  } catch (error) {
-    if (error?.code === 'ENOENT') return false
-    throw error
+// Downloads may overlap a recording on another model. Only the GPU queue owns
+// worker transitions, so a switch cannot interrupt a running transcription.
+class Runtime {
+  constructor(config) {
+    this.directory = config.runtimeDirectory ?? RUNTIME
+    this.python = config.pythonPath ?? join(this.directory, 'venv', 'bin', 'python')
+    if (!isAbsolute(this.python)) throw new Error('Qwen3-ASR pythonPath must be an absolute path')
+    this.managed = config.pythonPath == null
+    this.store = new ModelStore({ runtimeDirectory: this.directory, modelDirectory: config.modelDirectory })
+    this.lifetime = new AbortController()
+    this.tail = Promise.resolve()
+  }
+
+  async check() {
+    this.probe ??= runtimeReady(this.python, this.lifetime.signal)
+    const available = await this.probe
+    if (!available) this.probe = undefined
+    return available
+  }
+
+  async install(signal) {
+    if (!this.managed) throw new Error('The configured pythonPath cannot run MLX on the Apple GPU')
+    await installRuntime(this.directory, this.python, signal)
+    this.probe = Promise.resolve(true)
+  }
+
+  run(provider, signal, operation) {
+    const result = this.tail.then(async () => {
+      signal.throwIfAborted()
+      if (provider.removing) throw new Error('Model removal in progress')
+      if (this.current !== provider) {
+        await this.current?.worker.stop()
+        signal.throwIfAborted()
+        this.current = provider
+      }
+      const setup = provider.preparation
+      if (setup.snapshot().phase !== 'ready') {
+        setup.set({ phase: operation ? 'waking' : 'loading', step: 'load', startedAt: Date.now() })
+        const abort = () => { void provider.worker.stop() }
+        signal.addEventListener('abort', abort, { once: true })
+        try {
+          await provider.worker.ensureStarted()
+          signal.throwIfAborted()
+          setup.set({ phase: 'ready' })
+        } catch (error) {
+          await provider.worker.stop()
+          setup.set(signal.aborted ? { phase: 'standby' } : { phase: 'failed', message: error.message })
+          throw error
+        } finally {
+          signal.removeEventListener('abort', abort)
+        }
+      }
+      signal.throwIfAborted()
+      return operation?.()
+    })
+    this.tail = result.catch(() => {})
+    return result
   }
 }
 
 class Preparation {
-  constructor({ pythonPath, runtimeDirectory, managedPython, modelDirectory, worker }) {
-    this.pythonPath = pythonPath
-    this.runtimeDirectory = runtimeDirectory
-    this.managedPython = managedPython
-    this.modelDirectory = modelDirectory
-    this.worker = worker
+  constructor(provider) {
+    this.provider = provider
     this.state = { phase: 'unprepared' }
     this.listeners = new Set()
   }
@@ -77,189 +109,196 @@ class Preparation {
     for (const listener of this.listeners) listener()
   }
 
-  inspect() { return this.start(false) }
+  inspect() {
+    if (this.task) return this.task
+    return this.start(false)
+  }
 
-  prepare() {
-    // A click while the initial probe is still checking must not be lost.
-    if (this.task && !this.queuedDownload) {
-      this.queuedDownload = true
-      void this.task.then(() => {
-        this.queuedDownload = false
-        if (!this.disposed && this.state.phase === 'unprepared') void this.start(true)
-      })
-    } else {
-      void this.start(true)
-    }
+  prepare({ downloadSource } = {}) {
+    if (downloadSource !== undefined && downloadSource !== SOURCE) throw new Error('Unknown model download source')
+    const { runtime, removing } = this.provider
+    if (removing || runtime.lifetime.signal.aborted) throw new Error('Model unavailable')
+    if (this.downloading || ['ready', 'waking'].includes(this.state.phase)) return
+    if (runtime.installing && runtime.installing !== this) throw new Error('Another model is being prepared')
+    runtime.installing = this
+    this.downloading = true
+    // A click during the startup probe joins it and continues with explicit preparation.
+    this.start(true)
   }
 
   start(download) {
-    if (this.disposed) return Promise.resolve()
-    if (this.task) return this.task
-    if (this.state.phase === 'ready') return Promise.resolve()
+    const { runtime } = this.provider
+    const previous = this.task
     const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, runtime.lifetime.signal])
     this.controller = controller
-    this.task = this.run(download, controller.signal).finally(() => {
-      this.task = undefined
-      this.controller = undefined
+    const task = (async () => {
+      try {
+        if (previous) await previous
+        signal.throwIfAborted()
+        this.set({ phase: 'checking', step: 'check', startedAt: Date.now() })
+        if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('MLX requires an Apple Silicon Mac')
+        const { model } = this.provider
+        const { complete } = await runtime.store.inspect(model)
+        if (!download && !complete) return this.set({ phase: 'unprepared' })
+        signal.throwIfAborted()
+        if (!await runtime.check()) {
+          if (!download) return this.set({ phase: 'unprepared' })
+          signal.throwIfAborted()
+          await runtime.install(signal)
+        }
+        signal.throwIfAborted()
+        if (!complete) {
+          await runtime.store.download(model, signal, progress => {
+            this.set({ phase: 'downloading', step: 'model', ...progress })
+          })
+        }
+        // Downloading another model never evicts the one in use.
+        if (!download || runtime.selected !== this.provider) return this.set({ phase: 'standby' })
+        await runtime.run(this.provider, signal)
+      } catch (error) {
+        this.set(signal.aborted ? { phase: 'cancelled' } : { phase: 'failed', message: error.message })
+      }
+    })().finally(() => {
+      if (this.task !== task) return
+      if (runtime.installing === this) runtime.installing = undefined
+      this.downloading = false
+      this.task = this.controller = undefined
     })
-    return this.task
-  }
-
-  async run(download, signal) {
-    try {
-      this.set({ phase: 'checking', step: 'check', startedAt: Date.now() })
-      if (process.platform !== 'darwin' || process.arch !== 'arm64') {
-        throw new Error('Qwen3-ASR MLX requires an Apple Silicon Mac')
-      }
-      if (!await this.runtimeReady(signal)) {
-        if (!this.managedPython) throw new Error('The configured pythonPath cannot run MLX on the Apple GPU')
-        if (!download) {
-          this.set({ phase: 'unprepared' })
-          return
-        }
-        await this.installRuntime(signal)
-      }
-      signal.throwIfAborted()
-      for (const [name, bytes] of MODEL_FILES) {
-        const destination = join(this.modelDirectory, name)
-        if (await matchesFile(destination, bytes)) continue
-        if (!download) {
-          this.set({ phase: 'unprepared' })
-          return
-        }
-        await mkdir(this.modelDirectory, { recursive: true })
-        await this.download(name, bytes, destination, signal)
-      }
-      signal.throwIfAborted()
-      this.set({ phase: 'loading', step: 'load', startedAt: Date.now() })
-      await this.worker.ensureStarted()
-      signal.throwIfAborted()
-      this.set({ phase: 'ready' })
-    } catch (error) {
-      this.set(signal.aborted
-        ? { phase: 'cancelled' }
-        : { phase: 'failed', message: error instanceof Error ? error.message : String(error) })
-    }
-  }
-
-  runtimeReady(signal) { return runtimeReady(this.pythonPath, signal) }
-
-  installRuntime(signal) { return installRuntime(this.runtimeDirectory, this.pythonPath, signal) }
-
-  async download(name, totalBytes, destination, signal) {
-    const partial = `${destination}.${randomUUID()}.part`
-    let completedBytes = 0
-    let reportedAt = 0
-    const report = () => {
-      const now = Date.now()
-      if (reportedAt && now - reportedAt < 200 && completedBytes !== totalBytes) return
-      reportedAt = now
-      this.set({ phase: 'downloading', step: 'model', resource: name, completedBytes, totalBytes })
-    }
-    report()
-    try {
-      const response = await fetch(MODEL_BASE + name, { signal, redirect: 'follow' })
-      if (!response.ok || !response.body) {
-        await response.body?.cancel()
-        throw new Error(`MLX model download failed for ${name}: HTTP ${response.status}`)
-      }
-      await pipeline(Readable.fromWeb(response.body), async function* (chunks) {
-        for await (const chunk of chunks) {
-          completedBytes += chunk.byteLength
-          report()
-          yield chunk
-        }
-      }, createWriteStream(partial, { flags: 'wx', mode: 0o600 }), { signal })
-      if (completedBytes !== totalBytes) throw new Error(`MLX model file ${name} has an unexpected size`)
-      await rename(partial, destination)
-    } finally {
-      await rm(partial, { force: true })
-    }
+    this.task = task
+    return task
   }
 
   async cancel() {
     if (!this.task) return
+    this.set({ phase: 'cancelling', startedAt: Date.now() })
     this.controller.abort()
-    if (this.state.phase === 'loading') await this.worker.stop()
     await this.task
   }
 }
 
-class Qwen3Provider {
-  constructor(config) {
-    const runtimeDirectory = config.runtimeDirectory ?? RUNTIME
-    const modelDirectory = config.modelDirectory ?? join(runtimeDirectory, 'model')
-    const pythonPath = config.pythonPath ?? join(runtimeDirectory, 'venv', 'bin', 'python')
-    if (![runtimeDirectory, modelDirectory, pythonPath].every(isAbsolute)) {
-      throw new Error('Qwen3-ASR runtimeDirectory, modelDirectory and pythonPath must be absolute paths')
-    }
-    this.hotwords = (config.hotwords ?? '').split(',').map((word) => word.trim()).filter(Boolean)
+class Recognizer {
+  constructor(model, runtime, config) {
+    this.model = model
+    this.runtime = runtime
+    this.inFlight = 0
+    this.formal = model.id === 'qwen3-asr-formal-0.6b'
+    this.hotwords = (config.hotwords ?? '').split(',').map(word => word.trim()).filter(Boolean)
+    this.preparation = new Preparation(this)
     this.worker = new MlxWorker({
-      pythonPath, modelDirectory, maxNewTokens: config.maxNewTokens ?? 2048,
+      pythonPath: runtime.python, modelDirectory: runtime.store.directory(model), maxNewTokens: config.maxNewTokens ?? 2048,
       onExit: (error) => {
         if (this.preparation.snapshot().phase !== 'ready') return
         this.preparation.set(error ? { phase: 'failed', message: error.message } : { phase: 'standby' })
       },
     })
-    this.preparation = new Preparation({
-      pythonPath, runtimeDirectory, managedPython: config.pythonPath == null, modelDirectory, worker: this.worker,
-    })
     this.info = {
-      id: PROVIDER_ID,
-      name: PROVIDER_NAME,
-      location: 'host-local',
-      languages: LANGUAGES,
-      downloadSources: ['https://huggingface.co'],
+      id: MODELS[0].id, name: model.name, location: 'host-local',
+      languages: this.formal ? ['auto', 'zh'] : LANGUAGES,
+      downloadSources: [SOURCE],
       setupEstimate: {
-        recommendedDiskBytes: 3_500_000_000,
-        expectedMemoryBytes: 4_600_000_000,
-        minimumMinutes: 1,
-        maximumMinutes: 30,
+        recommendedDiskBytes: model.bytes + 1_000_000_000,
+        expectedMemoryBytes: model.bytes + 2_200_000_000,
+        minimumMinutes: 1, maximumMinutes: 30,
       },
     }
   }
 
-  inspect() { return this.preparation.inspect() }
+  inspect() { return this.preparation.task ?? Promise.resolve() }
 
-  async transcribe(input, signal) {
+  async transcribe(input, caller) {
+    const signal = AbortSignal.any([caller, this.runtime.lifetime.signal])
     signal.throwIfAborted()
-    await this.inspect()
-    const state = this.preparation.snapshot()
-    if (state.phase !== 'ready') {
-      throw new Error(state.message ?? 'Qwen3-ASR MLX is not ready. Prepare it in Voice input settings.')
-    }
-    signal.throwIfAborted()
-    const wavPath = join(tmpdir(), `dsh-qwen3-asr-${randomUUID()}.wav`)
+    if (this.removing) throw new Error('Model removal in progress')
+    this.inFlight++
     try {
-      await writeFile(wavPath, input.audio, { flag: 'wx', mode: 0o600, signal })
-      const { text, audioSeconds, inferenceSeconds } = await this.worker.transcribe({
-        wavPath,
-        language: input.language === 'auto' ? null : input.language,
-        hotwords: this.hotwords,
-      }, signal)
-      return { text: transcriptText(text), audioSeconds, inferenceSeconds }
+      await this.inspect()
+      signal.throwIfAborted()
+      const state = this.preparation.snapshot()
+      if (!['ready', 'standby', 'waking'].includes(state.phase)) {
+        throw new Error(state.message ?? 'Prepare the model in Voice input settings.')
+      }
+      return await this.runtime.run(this, signal, async () => {
+        const wavPath = join(tmpdir(), `dsh-qwen3-asr-${randomUUID()}.wav`)
+        try {
+          await writeFile(wavPath, input.audio, { flag: 'wx', mode: 0o600, signal })
+          const { text, audioSeconds, inferenceSeconds } = await this.worker.transcribe({
+            wavPath, language: this.formal ? 'zh' : input.language === 'auto' ? null : input.language,
+            hotwords: this.hotwords,
+          }, signal)
+          return { text: transcriptText(text), audioSeconds, inferenceSeconds }
+        } finally {
+          await rm(wavPath, { force: true })
+        }
+      })
     } finally {
-      await rm(wavPath, { force: true })
+      this.inFlight--
+    }
+  }
+}
+
+// The original identity is a saved DSH preference. Changing a snapshot must
+// neither add another voice entry nor force the caller to select a new one.
+class VoiceInput {
+  constructor(runtime, models, preferences) {
+    this.runtime = runtime
+    this.models = models
+    this.preferences = preferences
+    this.cleanup = preferences.get('voice')?.cleanup ?? false
+    const listeners = new Set()
+    this.notify = () => { for (const listener of listeners) listener() }
+    for (const model of models) model.preparation.subscribe(() => {
+      if (model === runtime.selected) this.notify()
+    })
+    this.preparation = {
+      snapshot: () => this.active.preparation.snapshot(),
+      prepare: options => this.active.preparation.prepare(options),
+      cancel: () => this.active.preparation.cancel(),
+      subscribe(listener) {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
     }
   }
 
-  async dispose() {
-    this.preparation.disposed = true
-    await this.preparation.cancel()
-    await this.worker.dispose()
+  get active() { return this.runtime.selected }
+  get info() { return this.active.info }
+
+  async save(model, cleanup) {
+    await this.preferences.put('voice', { model: model.model.id, cleanup })
+    this.runtime.selected = model
+    this.cleanup = cleanup
+    this.notify()
+  }
+
+  async transcribe(input, signal) {
+    const { active, cleanup } = this
+    const result = await active.transcribe(input, signal)
+    return cleanup ? { ...result, text: cleanTranscript(result.text) } : result
   }
 }
 
 export const name = 'qwen3-asr-provider'
-export const inject = ['speechToText']
+export const inject = ['speechToText', 'storageDomain']
 
-export function apply(ctx, config = {}) {
-  const provider = new Qwen3Provider(config)
+export async function apply(ctx, config = {}) {
+  const runtime = new Runtime(config)
+  const models = MODELS.map(model => new Recognizer(model, runtime, config))
+  const preferences = await openPreferences(ctx)
+  const saved = preferences.get('voice')
+  const legacy = config.modelDirectory || (await runtime.store.inspect(MODELS[0]).catch(() => undefined))?.complete
+  const fallback = legacy ? MODELS[0].id : 'qwen3-asr-0.6b-8bit'
+  runtime.selected = models.find(item => item.model.id === saved?.model) ?? models.find(item => item.model.id === fallback)
+  const provider = new VoiceInput(runtime, models, preferences)
   ctx.effect(() => {
-    const dispose = ctx.speechToText.register(provider)
-    void provider.inspect()
+    const unregister = ctx.speechToText.register(provider)
+    for (const model of models) void model.preparation.inspect()
     return async () => {
-      await Promise.all([dispose(), provider.dispose()])
+      runtime.lifetime.abort()
+      await Promise.all([unregister(), ...models.map(model => model.inspect())])
+      await runtime.tail
+      await Promise.all(models.map(model => model.worker.dispose()))
     }
   })
+  registerManager(ctx, provider)
 }
