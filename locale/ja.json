@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "音声入力（Qwen3-ASR）",
-    "description": "Apple シリコン搭載の Mac で音声認識モデルをダウンロードして切り替え、録音をローカルで文字起こしできます。"
+    "description": "Apple シリコン搭載の Mac で音声認識モデルをダウンロードして切り替え、録音をローカルで文字起こしできます。",
+    "detail": "docs/DETAIL.ja.md"
   }
 }

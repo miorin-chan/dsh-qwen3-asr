@@ -8,7 +8,7 @@ MLX Audio runs on the Mac hosting DSH. Qwen sends no audio to a cloud service.
 DSH defaults to 120 seconds and 4 MiB per recording.
 
 If upgrading from the combined version, find automatic cleanup, glossary settings
-and draft previews in the separate **Dictation review** plugin.
+and draft previews in the separate **Dictation refine** plugin.
 Voice input works independently.
 
 ## Setup

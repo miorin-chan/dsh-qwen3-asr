@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Spracheingabe (Qwen3-ASR)",
-    "description": "Modelle für die lokale Spracherkennung auf einem Mac mit Apple Chip herunterladen und wechseln."
+    "description": "Modelle für die lokale Spracherkennung auf einem Mac mit Apple Chip herunterladen und wechseln.",
+    "detail": "docs/DETAIL.de.md"
   }
 }

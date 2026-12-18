@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Entrada de voz (Qwen3-ASR)",
-    "description": "Descarga y elige modelos de voz para transcribir grabaciones de forma local en un Mac con chip de Apple."
+    "description": "Descarga y elige modelos de voz para transcribir grabaciones de forma local en un Mac con chip de Apple.",
+    "detail": "docs/DETAIL.es.md"
   }
 }

@@ -1,7 +1,6 @@
 {
   "name": "@miorin/dsh-qwen3-asr",
-  "version": "0.0.1",
-  "private": true,
+  "version": "0.1.0",
   "type": "module",
   "description": "Manage local MLX speech models and transcribe speech on Apple Silicon.",
   "license": "MIT",
@@ -14,7 +13,7 @@
     "./icon": "./icon.svg"
   },
   "engines": {
-    "dsh": "^0.3.0-rc.4"
+    "dsh": ">=0.3.0-rc.4 <0.3.1-0"
   },
   "files": [
     "README.md",
@@ -63,5 +62,17 @@
         "@deepseek-ai/dsh-client-ui-slots"
       ]
     }
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miorin-chan/dsh-qwen3-asr.git"
+  },
+  "homepage": "https://github.com/miorin-chan/dsh-qwen3-asr#readme",
+  "bugs": {
+    "url": "https://github.com/miorin-chan/dsh-qwen3-asr/issues"
   }
 }

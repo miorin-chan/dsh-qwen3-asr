@@ -22,7 +22,7 @@ async function browserModule() {
     assert.ok(manifest.files.includes(path))
   }
   assert.doesNotMatch(manifest.files.join(' '), /glossary|cleanup|case-police|lobe-names|wanxiang|asr-polish/)
-  assert.doesNotMatch(code, /conversation\.composer|glossary|dictation-review|cleanup/)
+  assert.doesNotMatch(code, /conversation\.composer|glossary|dictation-refine|cleanup/)
   return { manifest, client: registrations[0], code }
 }
 
