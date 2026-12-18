@@ -163,7 +163,7 @@ test('one native undoable compare-and-set, including stale draft and busy reject
   const result = cleanTranscript(state.draft)
   const writes = []
   const actions = { captureInsertion: () => ({ draftRev: 34 }), insertText: (...args) => { writes.push(args); return true } }
-  for (const patch of [{ draftRev: 35 }, { phase: 'sending' }, { occurrences: [{ offset: 0 }] }]) {
+  for (const patch of [{ draftRev: 35 }, { phase: 'sending' }, { attachmentIds: ['image'] }, { occurrences: [{ offset: 0 }] }]) {
     assert.equal(replaceDraft(actions, { ...state, ...patch }, result), false)
   }
   assert.equal(replaceDraft(actions, state, state.draft), false)

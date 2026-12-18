@@ -35,7 +35,7 @@ test('the packaged Web module uses the shell controls and never ships a second f
   assert.doesNotMatch(code, /\bh\("(button|dialog|input|select)"/)
 })
 
-test('only the settings fallback remains if native controls are unavailable', async () => {
+test('draft review registers independently of model controls and needs no provider service', async () => {
   const { manifest, client } = await browserModule()
   // Check the pinned public declaration names without needing a DOM to load the
   // UI package. No views are rendered as part of this registration check.
@@ -43,7 +43,8 @@ test('only the settings fallback remains if native controls are unavailable', as
   const files = await Promise.all(['index.d.ts', 'icons/index.d.ts'].map(file => readFile(new URL(file, types), 'utf8')))
   const declared = new Set(files.flatMap(text => Array.from(text.matchAll(/export (?:declare const |\{ )(\w+)/g), hit => hit[1])))
   const controls = Object.fromEntries([...declared].map(name => [name, name]))
-  for (const available of [controls, { ...controls, Modal: undefined }, undefined]) {
+  for (const [available, review] of [[controls, true], [{ ...controls, Switch: undefined }, true],
+    [{ ...controls, Checkbox: undefined }, false], [{ ...controls, Modal: undefined }, false], [undefined, false]]) {
     const seen = []
     const plugin = client.factory(id => {
       if (id !== primitives) return require(id)
@@ -52,7 +53,10 @@ test('only the settings fallback remains if native controls are unavailable', as
     })
     const dispose = []
     const ctx = {
-      inject: (_names, register) => register(ctx),
+      inject: (names, register) => {
+        assert.deepEqual([...names], ['slots', 'locale'])
+        return register(ctx)
+      },
       effect: start => dispose.push(start()),
       locale: { register: () => () => {} },
       slots: {
@@ -67,7 +71,7 @@ test('only the settings fallback remains if native controls are unavailable', as
     plugin.apply(ctx)
     assert.equal(seen[0].name, 'plugins.bundle.config')
     assert.equal(seen[0].key, manifest.name)
-    if (available === controls) {
+    if (review) {
       assert.equal(seen[1]?.name, 'conversation.composer.dock')
       assert.equal(seen.length, 2)
     } else assert.equal(seen.length, 1)

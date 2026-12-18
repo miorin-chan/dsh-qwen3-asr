@@ -157,20 +157,25 @@ function panel(ui) {
   return props => props.view === 'page' ? h(Models, props) : null
 }
 
-function registerQwenControls(ctx) {
-  ctx.effect(() => ctx.locale.register(ns, labels))
+export function apply(ctx) {
   // Resolve from the Web shell at activation. If a future host removes the
   // module, keep voice input available and report the problem on the page.
   let ui
   try { ui = require('@deepseek-ai/dsh-client-ui-primitives') } catch { /* unavailable on this host */ }
-  const components = ['Button', 'Switch', 'Checkbox', 'Modal', 'Tag', 'StateDot', 'Tooltip',
-    'IconDownloadOutlineRegular', 'IconRefreshOutlineRegular', 'IconTrashOutlineRegular', 'IconEditOutlineRegular']
-  const view = components.every(name => ui?.[name]) ? panel(ui) : undefined
-  ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: bundle, locale: ns },
-    view ?? (props => props.view === 'page' ? React.createElement('p', { role: 'alert' }, props.t('incompatible')) : null)))
-  if (view) registerDraft(ctx, React, ui)
-}
-
-export function apply(ctx) {
-  ctx.inject(['slots', 'locale'], registerQwenControls)
+  const available = names => names.every(name => ui?.[name])
+  ctx.inject(['slots', 'locale'], function registerModelSettings(ctx) {
+    ctx.effect(() => ctx.locale.register(ns, labels))
+    const components = ['Button', 'Switch', 'Modal', 'Tag', 'StateDot', 'Tooltip',
+      'IconDownloadOutlineRegular', 'IconRefreshOutlineRegular', 'IconTrashOutlineRegular']
+    const view = available(components) ? panel(ui) : undefined
+    ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: bundle, locale: ns },
+      view ?? (props => props.view === 'page' ? React.createElement('p', { role: 'alert' }, props.t('incompatible')) : null)))
+  })
+  // A draft may come from another recognizer. It needs neither model controls
+  // nor access to the Qwen management route.
+  if (available(['Button', 'Checkbox', 'Modal', 'IconEditOutlineRegular'])) {
+    ctx.inject(['slots', 'locale'], function registerDictationReview(ctx) {
+      registerDraft(ctx, React, ui)
+    })
+  }
 }

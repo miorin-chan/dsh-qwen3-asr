@@ -34,15 +34,19 @@ SenseVoice and cloud engines remain available from the built-in settings.
 
 ## Chinese dictation
 
-Automatic cleanup is off by default.
-It removes isolated Chinese fillers at the start of a sentence or within it, and some repeated openings.
+Automatic cleanup is off by default and only affects Qwen transcripts.
+It removes clear Chinese hesitations, stray punctuation around them and some repeated openings.
 Dates and negations are preserved. A standalone acknowledgment such as 嗯 stays in the transcript.
 These changes cannot be undone from the draft.
 For literal dictation, use a regular Qwen3-ASR model with cleanup off.
 
-**Review dictation** independently offers a preview for eligible single-line drafts, including typed or pasted text.
-Check each proposed correction before applying it.
-You can undo the change until you edit the draft again.
+**Review dictation** works on eligible single-line drafts while the plugin is enabled,
+including cloud or local transcripts and text you type or paste.
+Only the filler and false start option is preselected.
+Review extra punctuation, homophones and each correction separately before applying them.
+A later sentence can correct a unique earlier reference in the same unsent draft, such as changing 周三 to 周五.
+The rules cover a limited set of phrases and leave ambiguous corrections for you to edit.
+You can review remaining suggestions or undo the latest change until you edit the draft again.
 Only the homophone rule for 绘画 and 会话 consults recent context, using up to 240 characters
 from each of the last three loaded user prompt previews in this session.
 These local rules require no additional model and never submit text.

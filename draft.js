@@ -1,4 +1,5 @@
 import { cleanTranscript, canReviewTranscript } from './cleanup.js'
+import { applyCorrections, corrections, tidyPunctuation } from './corrections.js'
 
 const draftNamespace = 'dsh-qwen3-asr-draft'
 const draftLabels = {
@@ -13,10 +14,12 @@ const draftLabels = {
 }
 
 const previewLabels = {
-  zh: ['原稿', '应用后'], en: ['Original', 'After editing'], ja: ['元の文', '変更後'], de: ['Original', 'Nach der Änderung'],
-  fr: ['Original', 'Après modification'], es: ['Original', 'Resultado'], pt: ['Original', 'Resultado'], ru: ['Исходный текст', 'Результат'],
+  zh: ['原稿', '应用后', '整理多余标点'], en: ['Original', 'After editing', 'Tidy extra punctuation'],
+  ja: ['元の文', '変更後', '余分な句読点を整理'], de: ['Original', 'Nach der Änderung', 'Überflüssige Satzzeichen entfernen'],
+  fr: ['Original', 'Après modification', 'Retirer la ponctuation superflue'], es: ['Original', 'Resultado', 'Quitar puntuación sobrante'],
+  pt: ['Original', 'Resultado', 'Remover pontuação em excesso'], ru: ['Исходный текст', 'Результат', 'Убрать лишние знаки препинания'],
 }
-for (const [lang, [before, after]] of Object.entries(previewLabels)) Object.assign(draftLabels[lang], { before, after })
+for (const [lang, [before, after, punctuation]] of Object.entries(previewLabels)) Object.assign(draftLabels[lang], { before, after, punctuation })
 
 const artTerms = /幅|画布|画笔|绘图|绘制|美术|作者|作品|构图|图层|画家|画作|插画|水彩|素描|临摹|涂鸦|艺术|绘画(?:课|工具|软件|风格|板|技|教程|创作|功能|模式)|\b(?:drawing|painting|canvas)\b/iu
 const sessionTerms = /聊天|对话|会话|侧边栏|消息|输入框|上下文|历史记录|草稿|\bsessions?(?:id)?\b/iu
@@ -28,14 +31,7 @@ export function recentTopic(chat) {
   return sessionTerms.test(prompts) ? 'chat' : ''
 }
 
-function repairOpening(text) {
-  // Only two established patterns. Preserve the full final clause, especially its conditions.
-  if ((text.match(/不对|说错了|应该是/gu) ?? []).length !== 1) return text
-  return text
-    .replace(/^(改到|改成|定在|安排在|把)?(?:周|星期)[一二三四五六日天][，, ]+(?:不对|说错了)[，, ]+(改到|改成|定在|安排在)?(?=(?:周|星期)[一二三四五六日天])/u,
-      (_, first, last) => last ?? first ?? '')
-    .replace(/^先(提交|删除|发送|发布|推送|执行)[，, ]+(?:不对|说错了)[，, ]+(?=(?:先)?(?:别|不要)\1(?:[，, 。！？!?]|$))/u, '')
-}
+const isRepair = choice => choice === 'repair' || choice.startsWith('repair:')
 
 /** Return independent, user-selectable suggestions. Context alone never selects a homophone. */
 export function draftSuggestions(text, topic = '') {
@@ -43,7 +39,8 @@ export function draftSuggestions(text, topic = '') {
   const choices = []
   const clean = cleanTranscript(text)
   if (clean !== text) choices.push('cleanup')
-  if (repairOpening(clean) !== clean || repairOpening(text) !== text) choices.push('repair')
+  if (tidyPunctuation(clean) !== clean) choices.push('punctuation')
+  for (const fix of corrections(clean)) choices.push(fix.id)
   if (text.includes('绘画') && text.indexOf('绘画') === text.lastIndexOf('绘画') && !artTerms.test(text) && topic !== 'art') {
     if (sessionTerms.test(text)) choices.push('session')
     else if (topic === 'chat' && /标题|列表|置顶|归档|重命名|恢复|关闭|删除|新建|上一段|上一次/u.test(text)) choices.push('recent')
@@ -51,25 +48,31 @@ export function draftSuggestions(text, topic = '') {
   return choices
 }
 
-// A pause can obscure the opening correction. Withdrawing cleanup must also
-// withdraw any correction that only became available after removing the pause.
+export function initialChoices(choices) {
+  return choices.filter(choice => choice === 'cleanup')
+}
+
+// Never transfer consent to a different replacement when toggling cleanup.
 export function toggleSuggestion(draft, included, choice, checked) {
-  if (checked) return [...included, choice]
-  const dropRepair = choice === 'cleanup' && repairOpening(draft) === draft
-  return included.filter(item => item !== choice && !(dropRepair && item === 'repair'))
+  const next = checked ? [...included, choice] : included.filter(item => item !== choice)
+  if (choice !== 'cleanup') return next
+  const plain = corrections(draft), clean = corrections(cleanTranscript(draft))
+  return next.filter(id => !isRepair(id) || clean.some(a => a.id === id &&
+    plain.some(b => b.id === id && a.from === b.from && a.to === b.to)))
 }
 
 export function reviseDraft(text, choices) {
   if (!canReviewTranscript(text)) return text
   if (choices.includes('cleanup')) text = cleanTranscript(text)
-  if (choices.includes('repair')) text = repairOpening(text)
+  if (choices.some(isRepair)) text = applyCorrections(text, choices)
+  if (choices.includes('punctuation')) text = tidyPunctuation(text)
   if (choices.includes('session') || choices.includes('recent')) text = text.replace('绘画', '会话')
   return text
 }
 
 /** insertText is one native undo step. The editor also checks this revision at write time. */
 export function replaceDraft(actions, state, result) {
-  if (state.phase !== 'plain' || state.occurrences.length || !result.trim() || result === state.draft) return false
+  if (state.phase !== 'plain' || state.occurrences.length || state.attachmentIds?.length || !result.trim() || result === state.draft) return false
   if (!canReviewTranscript(state.draft) || actions.captureInsertion().draftRev !== state.draftRev) return false
   return actions.insertText(result, { start: 0, end: state.draft.length, draftRev: state.draftRev })
 }
@@ -88,11 +91,23 @@ export function registerDraft(ctx, React, ui) {
   const { Button, Checkbox, Modal, IconEditOutlineRegular } = ui
   const name = 'conversation.composer.dock'
   function Preview({ review, apply, cancel, t }) {
-    const [included, setIncluded] = useState(() => review.choices.filter(choice => choice !== 'repair'))
+    const [included, setIncluded] = useState(() => initialChoices(review.choices))
     const [failed, setFailed] = useState(false)
     const beforeId = useId()
     const afterId = useId()
+    const base = included.includes('cleanup') ? cleanTranscript(review.draft) : review.draft
+    const fixes = corrections(base)
     const result = reviseDraft(review.draft, included)
+    function option(choice, index) {
+      const fix = fixes.find(item => item.id === choice)
+      if (isRepair(choice) && !fix) return null
+      const label = fix ? `${t('repair')} · ${fix.from} → ${fix.to}`
+        : choice === 'session' || choice === 'recent' ? `${t(choice)} · 绘画 → 会话` : t(choice)
+      return h(Checkbox, {
+        key: choice, modalAutofocus: index === 0, checked: included.includes(choice), label,
+        onChange: next => setIncluded(list => toggleSuggestion(review.draft, list, choice, next)),
+      })
+    }
     return h(Modal, {
       open: true, title: t('review'), closeLabel: t('cancel'), onClose: cancel,
       className: 'q3-review', contentClassName: 'q3-review-content',
@@ -104,12 +119,7 @@ export function registerDraft(ctx, React, ui) {
       h('style', null, draftCss),
       h('small', { id: beforeId }, t('before')),
       h('p', { tabIndex: 0, role: 'region', 'aria-labelledby': beforeId }, review.draft),
-      h('div', { className: 'q3-choices' }, review.choices.map((choice, index) => h(Checkbox, {
-        key: choice, modalAutofocus: index === 0, checked: included.includes(choice),
-        disabled: choice === 'repair' && !included.includes('cleanup') && repairOpening(review.draft) === review.draft,
-        label: choice === 'session' || choice === 'recent' ? `${t(choice)} · 绘画 → 会话` : t(choice),
-        onChange: next => setIncluded(list => toggleSuggestion(review.draft, list, choice, next)),
-      }))),
+      h('div', { className: 'q3-choices' }, review.choices.map(option)),
       h('small', { id: afterId }, t('after')),
       h('p', { tabIndex: 0, role: 'region', 'aria-labelledby': afterId, 'aria-live': 'polite' }, result),
       failed && h('div', { role: 'alert' }, t('stale')))
@@ -121,7 +131,7 @@ export function registerDraft(ctx, React, ui) {
     const topic = useChat(chat => draft.includes('绘画') ? recentTopic(chat) : '')
     const [review, setReview] = useState()
     const [undo, setUndo] = useState()
-    const eligible = state.phase === 'plain' && !state.occurrences.length && !!draft
+    const eligible = state.phase === 'plain' && !state.occurrences.length && !state.attachmentIds?.length && !!draft
     const restore = eligible && undo && undo.rev === draftRev && undo.after === draft
     const open = eligible && review && review.rev === draftRev && review.draft === draft && review.topic === topic
     useEffect(() => {
@@ -131,9 +141,9 @@ export function registerDraft(ctx, React, ui) {
     if (!eligible) return null
     const choices = draftSuggestions(draft, topic)
     if (!restore && !choices.length) return null
-    const onClick = () => {
-      if (!restore) return setReview({ draft, rev: draftRev, choices, topic })
+    const revert = () => {
       if (replaceDraft(inputActions, state, undo.before)) setUndo(undefined)
+      else setUndo({ ...undo, failed: true })
     }
     const apply = result => {
       if (!replaceDraft(inputActions, state, result)) return false
@@ -142,8 +152,11 @@ export function registerDraft(ctx, React, ui) {
       return true
     }
     return h(React.Fragment, null,
-      h(Button, { size: 'sm', variant: 'ghost', onClick, 'aria-haspopup': restore ? undefined : 'dialog',
-        icon: restore ? undefined : h(IconEditOutlineRegular, { size: 14, 'aria-hidden': true }) }, t(restore ? 'undo' : 'review')),
+      choices.length > 0 && h(Button, { size: 'sm', variant: 'ghost', 'aria-haspopup': 'dialog',
+        onClick: () => setReview({ draft, rev: draftRev, choices, topic }),
+        icon: h(IconEditOutlineRegular, { size: 14, 'aria-hidden': true }) }, t('review')),
+      restore && h(Button, { size: 'sm', variant: 'ghost', onClick: revert }, t('undo')),
+      restore && undo.failed && h('span', { role: 'alert' }, t('stale')),
       open && h(Preview, { review, apply, cancel: () => setReview(undefined), t }))
   }
   ctx.effect(() => ctx.locale.register(draftNamespace, draftLabels))
