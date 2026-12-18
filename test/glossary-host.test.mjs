@@ -136,6 +136,8 @@ test('tool requires full access and uses the same current-workspace store and ve
   const call = async (args, mode = 'danger-full-access') => JSON.parse(await tool.execute({ scope: 'workspace', ...args },
     { agent: { session: { id: 'sa', mode } }, signal: new AbortController().signal }))
   await assert.rejects(call({ action: 'list' }, 'workspace-write'), { code: 'denied' })
+  const mixed = await call({ action: 'list', query: 'IP 地址' })
+  assert.deepEqual(mixed.inherited.map(item => item.to), ['IP地址'])
   const { version } = await call({ action: 'list' })
   const added = await call({ action: 'put', version, from: 'Git Hub', to: 'GitHub' })
   assert.deepEqual(added.rules, (await list(store, 'a')).rules)
@@ -193,9 +195,10 @@ test('desktop owner route, independent same-name workspaces, durable reload and 
   const request = { action: 'list', workspaceId: null }
   assert.equal((await post(request, { principal: { kind: 'guest' } })).status, 403)
   const store = { run }
-  assert.ok((await list(store)).base.count > 500)
+  const { count, speechCount, mixedCount } = (await list(store)).base
+  assert.deepEqual([count, speechCount, mixedCount], [845, 72, 101])
   await save(store, null, [term('global', 'Global')])
-  await save(store, a.id, [term('apple', 'Apple')])
+  await save(store, a.id, [term('apple', 'Apple'), term('mac版本', null), term('单元侧试', '测试项')])
   const tool = ctx.get('tools').registered('qwen3_asr_glossary')
   const exec = { agent: { session: { id: b.sessionIds[0] } }, signal: t.signal }
   await tool.execute({ action: 'put', scope: 'workspace', from: 'canvas', to: 'Canvas', version: (await list(store, b.id)).version }, exec)
@@ -205,7 +208,10 @@ test('desktop owner route, independent same-name workspaces, durable reload and 
   for (const [ws, expected] of [[a, 'Apple'], [b, 'Canvas']]) {
     const view = await resolve(store, ws.sessionIds[0])
     assert.equal(view.workspaceId, ws.id)
-    assert.deepEqual(compileTerms(view.rules).match('global apple canvas').map(rule => rule.to), ['Global', expected])
+    const index = compileTerms(view.rules)
+    assert.deepEqual(index.match('global apple canvas').map(rule => rule.to), ['Global', expected])
+    assert.deepEqual(index.match('mac 版本和单元侧试').map(rule => [rule.to, rule.preselect]),
+      ws === a ? [['测试项', false]] : [['Mac 版本', true], ['单元测试', false]])
   }
   await restarted.dispose()
   assert.equal((await post(request)).status, 404)

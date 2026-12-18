@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mergeTerms, termKey, validateTerms } from './glossary.js'
+import { mergeTerms, termKey, termMatches, validateTerms } from './glossary.js'
 import { bundledGlossary, currentSource, prepareSource, updateSource } from './glossary-source.js'
 
 function fail(code) {
@@ -184,7 +184,7 @@ export function glossaryTool(ctx, store) {
         view = await run({ action: 'save', rules, version })
       }
       const query = termKey(input.query ?? '')
-      const match = rule => [rule.from, rule.to].some(value => value && termKey(value).includes(query))
+      const match = rule => termMatches(rule, query)
       return JSON.stringify({ version: view.version, base: view.base, rules: view.rules.filter(match),
         ...(query && { inherited: view.inherited.filter(match).slice(0, 50) }) })
     },

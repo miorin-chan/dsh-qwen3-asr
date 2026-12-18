@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { changeGlossaryRule, glossaryPage, glossaryRows } from '../glossary-panel.js'
+import { bundledGlossary, prepareSource } from '../glossary-source.js'
+import { mergeTerms } from '../glossary.js'
+
+test('the manager finds compact dictionary rows from the exact spaced draft wording', () => {
+  const base = prepareSource(bundledGlossary()).rules
+  const inherited = mergeTerms(base, [], [])
+  const rows = glossaryRows({ inherited, rules: [{ from: 'ai模型', to: null }] })
+  for (const { from, mixed } of inherited) {
+    if (!mixed) continue
+    const query = from.replace(/^([a-z0-9]+)/, '$1　 ')
+    assert.ok(glossaryPage(rows, query, 0).items.some(([key]) => key === from), query)
+  }
+  assert.equal(glossaryPage(rows, 'AI 模型', 0).items[0][1].own.to, null)
+  assert.equal(glossaryPage(rows, 'C 加加', 0).items[0][1].parent.to, 'C++')
+})
 
 test('personal entries appear before inherited entries and retain the value that restore will expose', () => {
   const inherited = [

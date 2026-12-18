@@ -17,6 +17,51 @@ test('every bundled input can be individually muted, including punctuated aliase
   assert.equal(index(muted).match('github vscode deepseek mlx chatgpt').length, 0)
 })
 
+test('each Chinese mishearing is opt-in and the same alias can be corrected just once', () => {
+  const aliases = Object.entries(bundledGlossary().speech.aliases)
+  for (const [input, target] of aliases) {
+    const draft = `${input}，${input}。`
+    const plan = suggested(draft)
+    const { revised, terms } = reviewResult(plan, initialChoices(plan.choices))
+    assert.deepEqual(terms.map(t => [t.from, t.to, t.preselect]), [[input, target, false], [input, target, false]], input)
+    assert.equal(applyTerms(revised, terms, [terms[1].id]), `${input}，${target}。`)
+  }
+  assert.deepEqual(suggested('先用 C 加加写一个单元侧试。').terms.map(t => [t.to, t.preselect]),
+    [['C++', false], ['单元测试', false]])
+  const muted = index([], [term('c加加', null), term('单元侧试', null)])
+  assert.deepEqual(suggested('C 加加写个单元侧试。', muted).terms, [])
+})
+
+test('mixed technical phrases preserve spacing and distinguish commands, names and ordinary words', () => {
+  const draft = '检查ip　 地址、MAC地址和mac版本，再试go 语言与ai模型。'
+  const { terms, revised } = reviewResult(suggested(draft), [])
+  assert.equal(applyTerms(revised, terms, terms.filter(t => t.preselect).map(t => t.id)),
+    '检查IP　 地址、MAC地址和Mac版本，再试Go 语言与AI模型。')
+  assert.deepEqual(suggested('检查git提交、python脚本、docker镜像和ssh公钥。').terms.map(t => t.to),
+    ['Git提交', 'Python脚本', 'Docker镜像', 'SSH'])
+  assert.deepEqual(suggested('在聊天里讨论ai 绘画。').choices, [])
+  for (const input of ['go to the store', 'ai ip ui go mac tab', 'myip地址 ip_v2地址', 'git push ip地址', 'python 脚本和ip地址',
+    'docker run ai模型', 'ssh user@host', 'git提交 --help ai模型', '“给特哈布”', '路径 /tmp/ai模型', '请保持原样的单元侧试',
+    '给屋顶加瓦，去爪哇岛。', '一部电影里的刀客', '统计数据及分析报告', '写一个数据解构示例。', '关掉试试看。',
+    '去掉试用版的水印。', '这个角色考虑周到。', '简易步骤', '拍森林的照片', '优质的服务气氛', '颜色考试', '主推礼物', '分布市场']) {
+    assert.deepEqual(suggested(input).terms, [], input)
+  }
+})
+
+test('catalogue phrases and implicit targets yield to overlapping personal terms, masks and explicit spacing', () => {
+  const local = index([term('ip', null), term('ai', 'Ai')], [term('测试用例', 'Test Case')])
+  const plan = suggested('ip地址，ip 地址，ai模型，单元测试用例。', local)
+  assert.deepEqual(plan.terms.map(t => [t.from, t.to, t.source]), [['ai', 'Ai', 'global'], ['测试用例', 'Test Case', 'workspace']])
+  assert.deepEqual(suggested('ip地址栏', index([term('地址栏', 'Address Bar')])).terms.map(t => t.to), ['Address Bar'])
+  const explicit = index([term('ai模型', null)], [term('ai 模型', '人工智能模型')])
+  assert.deepEqual(suggested('ai 模型和ai模型', explicit).terms.map(t => t.to), ['人工智能模型'])
+  const names = ['mac', 'win', 'pc', 'web', 'android', 'windows']
+  const muted = index(names.map(name => term(name + '版本', null)))
+  for (const name of names) assert.deepEqual(suggested(`${name}版本和${name} 版本`, muted).terms, [], name)
+  const own = index([], [term('mac版本', 'MAC版本')])
+  assert.deepEqual(suggested('mac\t版本、mac版本。', own).terms.map(t => t.to), ['MAC\t版本', 'MAC版本'])
+})
+
 test('glossary alone opens review, assigns sources and supports a subset of exact occurrences', () => {
   const view = suggested('github')
   assert.deepEqual(view.choices, [])

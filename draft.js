@@ -46,7 +46,7 @@ for (const [lang, [base, global, workspace, glossaryStale, occurrence]] of Objec
   Object.assign(draftLabels[lang], { base, global, workspace, glossaryStale, occurrence, checking: checkingLabels[lang] })
 }
 
-const artTerms = /幅|画布|画笔|绘图|绘制|美术|作者|作品|构图|图层|画家|画作|插画|水彩|素描|临摹|涂鸦|艺术|绘画(?:课|工具|软件|风格|板|技|教程|创作|功能|模式)|\b(?:drawing|painting|canvas)\b/iu
+const artTerms = /幅|画布|画笔|绘图|绘制|美术|作者|作品|构图|图层|画家|画作|插画|水彩|素描|临摹|涂鸦|艺术|\bAI\s*绘画|绘画(?:课|工具|软件|风格|板|技|教程|创作|功能|模式)|\b(?:drawing|painting|canvas)\b/iu
 const sessionTerms = /聊天|对话|会话|侧边栏|消息|输入框|上下文|历史记录|草稿|\bsessions?(?:id)?\b/iu
 
 /** Select just a topic from the loaded navigation previews of this session. Never read tool output. */
@@ -107,11 +107,11 @@ export function reviseDraft(text, choices, trace) {
   return text
 }
 
-// Keep the existing literal/command guard. In the glossary only, allow the
-// product names Node.js and C# where a command or hash would otherwise match.
+// Only exempt literal product names and joined Chinese nouns in the glossary.
+// A space after a command name still invokes the ordinary command guard.
 function reviewable(text) {
   return typeof text === 'string' && text.length <= 4096 && canReviewTranscript(text.replace(
-    /(?<![\w.-])(?:node\.js|c#)(?![\w.-])/giu, 'term'))
+    /(?<![\w.-])(?:node\.js|c#|git提交|git版本控制|docker镜像|python脚本|python语言|ssh公钥|ssh私钥)(?![\w.-])/giu, 'term'))
 }
 
 export function reviewPlan(draft, topic, index) {

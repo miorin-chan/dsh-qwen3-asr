@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { KnobRow, KnobsPanel, KNOBS_DANGER_CLASS, KNOBS_PREVIEW_CLASS } from '@miorin/dsh-plugin-knobs-ui'
-import { TERM_LENGTH, TERM_LIMIT, TERM_WORDS, cycleKeys, termKey, validateTerms } from './glossary.js'
+import { TERM_LENGTH, TERM_LIMIT, TERM_WORDS, cycleKeys, termKey, termMatches, validateTerms } from './glossary.js'
 import { glossaryRequest } from './glossary-client.js'
 
 const styles = `
@@ -47,8 +47,7 @@ export function glossaryRows({ rules, inherited }) {
 
 export function glossaryPage(rows, query, page) {
   const size = 25, needle = termKey(query)
-  const match = rule => rule?.to && termKey(rule.to).includes(needle)
-  const matches = [...rows].filter(([key, { own, parent }]) => key.includes(needle) || match(own) || match(parent))
+  const matches = [...rows].filter(([, { own, parent }]) => termMatches(own, needle) || termMatches(parent, needle))
   const count = matches.length, last = Math.max(0, Math.ceil(count / size) - 1)
   const index = Math.min(page, last), start = index * size
   return { items: matches.slice(start, start + size), index, start, last, count }

@@ -10,6 +10,18 @@ export function termKey(from) {
   return foldCase(from.trim().replace(spaces, ' '))
 }
 
+const mixedWord = /^([a-z0-9]+)(\p{Script=Han}+)$/u
+const spacedWord = key => key.replace(mixedWord, '$1 $2')
+
+// Search also accepts the spaced spelling as it appears in a draft.
+export function termMatches(rule, needle) {
+  return [rule?.from, rule?.to].some(value => {
+    if (!value) return false
+    const key = termKey(value)
+    return key.includes(needle) || spacedWord(key).includes(needle)
+  })
+}
+
 function reject(code) {
   throw Object.assign(new Error(code), { code })
 }
@@ -83,7 +95,10 @@ export function mergeTerms(base, global, workspace) {
       const old = effective.get(key)
       // Keep ambiguous entries in pre-existing data from overriding the text.
       const conflict = old?.source === source && old.to !== to
-      effective.set(key, { from, to: conflict ? null : to, source })
+      // The two spacings belong to one catalogue row, even after a user
+      // overrides or disables it. Explicit spaced entries are independent.
+      const mixed = old?.mixed || (source === 'base' && mixedWord.test(key))
+      effective.set(key, { from, to: conflict ? null : to, source, ...(mixed && { mixed }) })
     }
   }
   return [...effective.values()]
@@ -113,7 +128,8 @@ function keepSpacing(from, to) {
 }
 
 export function compileTerms(effective) {
-  const keys = new Set(), root = new Map()
+  const keys = new Set(effective.map(rule => termKey(rule.from))), root = new Map()
+  const hasPersonal = effective.some(rule => rule.source !== 'base')
   function terminal(key) {
     let node = root
     for (const part of key.match(token)) {
@@ -126,13 +142,30 @@ export function compileTerms(effective) {
   // Independently valid layers can introduce a cycle when merged. Keep its
   // members as protected spans, just like explicit masks and canonical names.
   const cycles = cycleKeys(effective)
-  for (const { from, to, source } of effective) {
+  for (const { from, to, source, mixed } of effective) {
     const key = termKey(from), target = to === null ? null : termKey(to)
-    keys.add(key)
-    terminal(key).set(null, { to: cycles.has(key) ? null : to, source, caseOnly: key === target })
+    const technical = source === 'base' && /\p{Script=Han}/u.test(key)
+    const rule = { to: cycles.has(key) ? null : to, source, caseOnly: key === target, technical }
+    terminal(key).set(null, rule)
+    if (mixed && !keys.has(spacedWord(key))) {
+      const spaced = rule.caseOnly && rule.to ? rule.to.replace(/^([a-zA-Z0-9]+)/u, '$1 ') : rule.to
+      terminal(spacedWord(key)).set(null, { ...rule, to: spaced })
+    }
     // A target phrase protects its component words but never invents an input
     // definition. Explicit rules for that phrase always take precedence.
-    if (target && !keys.has(target)) terminal(target).set(null, { to: null })
+    if (target && !keys.has(target)) terminal(target).set(null, { to: null, source, technical })
+  }
+
+  function longest(tokens, i, personalOnly = false) {
+    if (!root.has(tokens[i].key) || !boundary(tokens, i, -1)) return
+    let node = root, best
+    for (let j = i; j < tokens.length; j++) {
+      node = node.get(tokens[j].key)
+      if (!node) break
+      const rule = node.get(null)
+      if (rule && (!personalOnly || rule.source !== 'base') && boundary(tokens, j, 1)) best = { rule, last: j }
+    }
+    return best
   }
 
   function match(text, onSpan) {
@@ -141,18 +174,22 @@ export function compileTerms(effective) {
     }))
     const changes = []
     for (let i = 0; i < tokens.length; i++) {
-      if (!root.has(tokens[i].key) || !boundary(tokens, i, -1)) continue
-      let node = root, rule, last
-      // Remember the longest complete phrase, even when it needs no change.
-      for (let j = i; j < tokens.length; j++) {
-        node = node.get(tokens[j].key)
-        if (!node) break
-        if (node.has(null) && boundary(tokens, j, 1)) {
-          rule = node.get(null)
-          last = j
+      const best = longest(tokens, i)
+      if (!best) continue
+      let { rule, last } = best
+      // Han text has no word separators. For example, the public spelling
+      // 单元测试 must not swallow a user's 测试用例 in 单元测试用例.
+      if (rule.technical && hasPersonal) {
+        for (let j = i; j <= last; j++) {
+          const personal = longest(tokens, j, true)
+          if (personal) {
+            i = j
+            rule = personal.rule
+            last = personal.last
+            break
+          }
         }
       }
-      if (!rule) continue
       const start = tokens[i].start, end = tokens[last + 1]?.start ?? text.length
       i = last
       onSpan?.(start, end)
