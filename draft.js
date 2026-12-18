@@ -1,5 +1,6 @@
 import { cleanHesitations, joinInitials, canReviewTranscript } from './cleanup.js'
 import { applyCorrections, corrections, tidyPunctuation } from './corrections.js'
+import { refreshGlossary, useGlossary, verifyGlossary } from './glossary-client.js'
 
 const draftNamespace = 'dsh-qwen3-asr-draft'
 const draftLabels = {
@@ -25,6 +26,24 @@ const previewLabels = {
 }
 for (const [lang, [before, after, punctuation, initials]] of Object.entries(previewLabels)) {
   Object.assign(draftLabels[lang], { before, after, punctuation, initials })
+}
+
+const termLabels = {
+  zh: ['基础词库', '个人全局', '当前工作区', '词表已变化或暂时不可用，请重新检查。', '第 {n} 处'],
+  en: ['Built-in', 'Personal', 'This workspace', 'Glossary changed or unavailable. Review again.', 'Occurrence {n}'],
+  ja: ['基本用語集', '個人共通', 'このワークスペース', '用語集が変更されたか利用できません。もう一度確認してください。', '{n} 件目'],
+  de: ['Basis', 'Persönlich', 'Dieser Arbeitsbereich', 'Glossar geändert oder nicht verfügbar. Erneut prüfen.', 'Fundstelle {n}'],
+  fr: ['Intégré', 'Personnel', 'Cet espace', 'Glossaire modifié ou indisponible. Vérifiez à nouveau.', 'Occurrence {n}'],
+  es: ['Base', 'Personal', 'Este espacio', 'El glosario cambió o no está disponible. Vuelve a revisar.', 'Aparición {n}'],
+  pt: ['Base', 'Pessoal', 'Este espaço', 'O glossário mudou ou está indisponível. Revise novamente.', 'Ocorrência {n}'],
+  ru: ['Базовый', 'Личный', 'Эта рабочая область', 'Словарь изменён или недоступен. Проверьте ещё раз.', 'Вхождение {n}'],
+}
+const checkingLabels = {
+  zh: '正在核对词表…', en: 'Checking the glossary…', ja: '用語集を確認中…', de: 'Glossar wird geprüft…',
+  es: 'Comprobando el glosario…', fr: 'Vérification du glossaire…', pt: 'Verificando o glossário…', ru: 'Проверка словаря…',
+}
+for (const [lang, [base, global, workspace, glossaryStale, occurrence]] of Object.entries(termLabels)) {
+  Object.assign(draftLabels[lang], { base, global, workspace, glossaryStale, occurrence, checking: checkingLabels[lang] })
 }
 
 const artTerms = /幅|画布|画笔|绘图|绘制|美术|作者|作品|构图|图层|画家|画作|插画|水彩|素描|临摹|涂鸦|艺术|绘画(?:课|工具|软件|风格|板|技|教程|创作|功能|模式)|\b(?:drawing|painting|canvas)\b/iu
@@ -68,21 +87,105 @@ export function toggleSuggestion(draft, included, choice, checked) {
     plain.some(b => b.id === id && a.from === b.from && a.to === b.to)))
 }
 
-export function reviseDraft(text, choices) {
+export function reviseDraft(text, choices, trace) {
   if (!canReviewTranscript(text)) return text
-  if (choices.includes('cleanup')) text = cleanHesitations(text)
-  if (choices.some(isRepair)) text = applyCorrections(text, choices)
-  if (choices.includes('punctuation')) text = tidyPunctuation(text)
-  if (choices.includes('session') || choices.includes('recent')) text = text.replace('绘画', '会话')
+  const prune = transform => {
+    const next = transform(text)
+    if (next !== text) trace?.prune(text, next)
+    text = next
+  }
+  if (choices.includes('cleanup')) prune(cleanHesitations)
+  if (choices.some(isRepair)) text = applyCorrections(text, choices, trace?.edit)
+  if (choices.includes('punctuation')) prune(tidyPunctuation)
+  if (choices.includes('session') || choices.includes('recent')) {
+    const start = text.indexOf('绘画')
+    if (start >= 0) trace?.edit({ start, end: start + 2, text: '会话' })
+    text = text.replace('绘画', '会话')
+  }
   // Joining letters can reveal a different correction. Leave it for the next review.
-  if (choices.includes('initials')) text = joinInitials(text)
+  if (choices.includes('initials')) prune(joinInitials)
+  return text
+}
+
+// Keep the existing literal/command guard. In the glossary only, allow the
+// product names Node.js and C# where a command or hash would otherwise match.
+function reviewable(text) {
+  return typeof text === 'string' && text.length <= 4096 && canReviewTranscript(text.replace(
+    /(?<![\w.-])(?:node\.js|c#)(?![\w.-])/giu, 'term'))
+}
+
+export function reviewPlan(draft, topic, index) {
+  let choices = draftSuggestions(draft, topic)
+  const homophone = choices.includes('session') || choices.includes('recent')
+  const at = draft.indexOf('绘画')
+  let protectedWord = false
+  const matches = index && reviewable(draft) ? index.match(draft, (start, end) => {
+    if (start < at + 2 && end > at) protectedWord = true
+  }) : []
+  if (homophone && (index?.has('绘画') || protectedWord)) {
+    choices = choices.filter(id => id !== 'session' && id !== 'recent')
+  }
+  const chatContext = !artTerms.test(draft) && topic !== 'art' && (homophone || sessionTerms.test(draft))
+  const terms = matches.filter(item => item.from !== '绘画' || item.to !== '会话' || chatContext)
+  return { draft, topic, choices, terms, index }
+}
+
+// Carry original UTF-16 offsets through the ordinary suggestions. Inserted or
+// ambiguously retained characters have no original offset. A removed word's
+// checkbox must never transfer to another occurrence, even of the same word.
+export function reviewResult(plan, included) {
+  const { draft, terms } = plan
+  if (!terms.length) return { revised: reviseDraft(draft, included), terms: [] }
+  let origin = Array.from({ length: draft.length }, (_, i) => i)
+  const revised = reviseDraft(draft, included, {
+    edit({ start, end, text }) {
+      origin.splice(start, end - start, ...Array(text.length).fill(-1))
+    },
+    prune(before, after) {
+      // A pause between tabs may leave one space. Treat horizontal whitespace
+      // alike while aligning, then require exact text in the original span.
+      before = before.replace(/\t/g, ' ')
+      after = after.replace(/\t/g, ' ')
+      const kept = []
+      let left = 0, right = before.length - 1
+      for (let i = 0; i < after.length; i++) {
+        while (left < before.length && before[left] !== after[i]) left++
+        kept[i] = left++
+      }
+      for (let i = after.length - 1; i >= 0; i--) {
+        while (right >= 0 && before[right] !== after[i]) right--
+        kept[i] = kept[i] === right ? origin[right] : -1
+        right--
+      }
+      origin = kept
+    },
+  })
+  const original = new Map(terms.map(item => [item.start, item]))
+  const candidates = revised === draft ? terms : plan.index.match(revised)
+  const visible = []
+  for (const item of candidates) {
+    const id = origin[item.start], prior = original.get(id)
+    if (prior && prior.from === item.from && prior.to === item.to
+      && origin.slice(item.start, item.end).every((offset, i) => offset === id + i)) visible.push({ ...item, id })
+  }
+  return { revised, terms: visible }
+}
+
+export function applyTerms(text, terms, checked) {
+  const ids = new Set(checked)
+  for (let i = terms.length - 1; i >= 0; i--) {
+    const item = terms[i]
+    if (ids.has(item.id) && text.slice(item.start, item.end) === item.from) {
+      text = text.slice(0, item.start) + item.to + text.slice(item.end)
+    }
+  }
   return text
 }
 
 /** insertText is one native undo step. The editor also checks this revision at write time. */
-export function replaceDraft(actions, state, result) {
+export function replaceDraft(actions, state, result, restoring = false) {
   if (state.phase !== 'plain' || state.occurrences.length || state.attachmentIds?.length || !result.trim() || result === state.draft) return false
-  if (!canReviewTranscript(state.draft) || actions.captureInsertion().draftRev !== state.draftRev) return false
+  if ((!restoring && !reviewable(state.draft)) || actions.captureInsertion().draftRev !== state.draftRev) return false
   return actions.insertText(result, { start: 0, end: state.draft.length, draftRev: state.draftRev })
 }
 
@@ -92,6 +195,10 @@ const draftCss = `
 .q3-review small{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
 .q3-review p{margin:4px 0 0;white-space:pre-wrap;max-height:19dvh;overflow:auto;font-size:14px;line-height:22px}
 .q3-review .q3-choices{display:grid;gap:10px;margin:16px 0}
+.q3-review .q3-choice{min-width:0;display:grid;gap:2px}
+.q3-review .q3-choice small{padding-inline-start:22px;white-space:pre-wrap}
+.q3-review .q3-review-actions{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.q3-review .q3-review-actions button{height:auto;min-height:36px;max-width:100%;white-space:normal}
 .q3-review [role=alert]{color:var(--dsw-alias-state-error-primary)}
 `
 
@@ -99,14 +206,64 @@ export function registerDraft(ctx, React, ui) {
   const { createElement: h, useEffect, useId, useState } = React
   const { Button, Checkbox, Modal, IconEditOutlineRegular } = ui
   const name = 'conversation.composer.dock'
-  function Preview({ review, apply, cancel, t }) {
+  function Preview({ review, stale, apply, cancel, t }) {
     const [included, setIncluded] = useState(() => initialChoices(review.choices))
-    const [failed, setFailed] = useState(false)
+    const { revised, terms } = React.useMemo(() => reviewResult(review, included), [review, included])
+    const [checked, setChecked] = useState(() => terms
+      .filter(item => item.preselect).map(item => item.id))
+    const [failed, setFailed] = useState()
+    const [busy, setBusy] = useState(false)
+    const active = React.useRef(false)
+    React.useLayoutEffect(() => {
+      active.current = !stale
+      return () => { active.current = false }
+    }, [stale])
+    const close = () => {
+      active.current = false
+      cancel()
+    }
     const beforeId = useId()
     const afterId = useId()
     const base = included.includes('cleanup') ? cleanHesitations(review.draft) : review.draft
     const fixes = corrections(base)
-    const result = reviseDraft(review.draft, included)
+    const result = applyTerms(revised, terms, checked)
+    async function submit() {
+      if (busy || stale || !active.current) return
+      setBusy(true)
+      try {
+        if (review.scope && (terms.some(item => checked.includes(item.id)) || included.includes('session') || included.includes('recent'))) {
+          await verifyGlossary(review.scope)
+        }
+        if (active.current && !apply(result)) setFailed('stale')
+      } catch {
+        if (active.current) {
+          setFailed('glossaryStale')
+          refreshGlossary()
+        }
+      } finally {
+        if (active.current) setBusy(false)
+      }
+    }
+    function toggle(choice, next) {
+      const ids = toggleSuggestion(review.draft, included, choice, next)
+      const kept = new Set(reviewResult(review, ids).terms.map(item => item.id))
+      setChecked(previous => previous.filter(id => kept.has(id)))
+      setIncluded(ids)
+    }
+    const counts = new Map(), seen = new Map()
+    for (const { from } of terms) counts.set(from, (counts.get(from) ?? 0) + 1)
+    function termOption(item, index) {
+      const { id, from, to, source } = item
+      const repeated = counts.get(from) > 1
+      seen.set(from, (seen.get(from) ?? 0) + 1)
+      const position = repeated ? t('occurrence', { n: seen.get(from) }) : ''
+      const label = [`${from} → ${to}`, t(source), position].filter(Boolean).join(' · ')
+      const end = id + from.length
+      return h('div', { key: id, className: 'q3-choice' },
+        h(Checkbox, { checked: checked.includes(id), label, disabled: busy || stale, modalAutofocus: !review.choices.length && !index,
+          onChange: next => setChecked(ids => next ? [...ids, id] : ids.filter(i => i !== id)) }),
+        repeated && h('small', null, review.draft.slice(Math.max(0, id - 12), id), h('b', null, from), review.draft.slice(end, end + 12)))
+    }
     function option(choice, index) {
       const fix = fixes.find(item => item.id === choice)
       if (isRepair(choice) && !fix) return null
@@ -114,30 +271,32 @@ export function registerDraft(ctx, React, ui) {
         : choice === 'session' || choice === 'recent' ? `${t(choice)} · 绘画 → 会话` : t(choice)
       return h(Checkbox, {
         key: choice, modalAutofocus: index === 0, checked: included.includes(choice), label,
-        onChange: next => setIncluded(list => toggleSuggestion(review.draft, list, choice, next)),
+        disabled: busy || stale, onChange: next => toggle(choice, next),
       })
     }
     return h(Modal, {
-      open: true, title: t('review'), closeLabel: t('cancel'), onClose: cancel,
+      open: true, title: t('review'), closeLabel: t('cancel'), onClose: close,
       className: 'q3-review', contentClassName: 'q3-review-content',
-      footer: h(React.Fragment, null,
-        h(Button, { variant: 'outline', onClick: cancel }, t('cancel')),
-        h(Button, { variant: 'primary', disabled: failed || result === review.draft,
-          onClick: () => { if (!apply(result)) setFailed(true) } }, t('apply'))),
+      footer: h('div', { className: 'q3-review-actions' },
+        busy && !stale && h('small', { role: 'status' }, t('checking')),
+        h(Button, { variant: 'outline', onClick: close }, t('cancel')),
+        h(Button, { variant: 'primary', disabled: !!failed || busy || stale || result === review.draft,
+          onClick: submit }, t('apply'))),
     },
       h('style', null, draftCss),
       h('small', { id: beforeId }, t('before')),
       h('p', { tabIndex: 0, role: 'region', 'aria-labelledby': beforeId }, review.draft),
-      h('div', { className: 'q3-choices' }, review.choices.map(option)),
+      h('div', { className: 'q3-choices' }, review.choices.map(option), terms.map(termOption)),
       h('small', { id: afterId }, t('after')),
       h('p', { tabIndex: 0, role: 'region', 'aria-labelledby': afterId, 'aria-live': 'polite' }, result),
-      failed && h('div', { role: 'alert' }, t('stale')))
+      (stale || failed) && h('div', { role: 'alert' }, t(stale ? 'glossaryStale' : failed)))
   }
 
-  function Draft({ useInput, useChat, inputActions, t }) {
+  function Draft({ useInput, useChat, inputActions, sessionId, useWorkspaces, t }) {
     const state = useInput(value => value)
     const { draft, draftRev } = state
     const topic = useChat(chat => draft.includes('绘画') ? recentTopic(chat) : '')
+    const scope = useGlossary(React, sessionId, useWorkspaces)
     const [review, setReview] = useState()
     const [undo, setUndo] = useState()
     const eligible = state.phase === 'plain' && !state.occurrences.length && !state.attachmentIds?.length && !!draft
@@ -148,10 +307,11 @@ export function registerDraft(ctx, React, ui) {
       if (undo && !restore) setUndo(undefined)
     }, [review, undo, open, restore])
     if (!eligible) return null
-    const choices = draftSuggestions(draft, topic)
-    if (!restore && !choices.length) return null
+    const plan = reviewPlan(draft, topic, scope?.index)
+    const suggested = plan.choices.length || plan.terms.length
+    if (!restore && !suggested && !open) return null
     const revert = () => {
-      if (replaceDraft(inputActions, state, undo.before)) setUndo(undefined)
+      if (replaceDraft(inputActions, state, undo.before, true)) setUndo(undefined)
       else setUndo({ ...undo, failed: true })
     }
     const apply = result => {
@@ -161,12 +321,12 @@ export function registerDraft(ctx, React, ui) {
       return true
     }
     return h(React.Fragment, null,
-      choices.length > 0 && h(Button, { size: 'sm', variant: 'ghost', 'aria-haspopup': 'dialog',
-        onClick: () => setReview({ draft, rev: draftRev, choices, topic }),
+      suggested > 0 && h(Button, { size: 'sm', variant: 'ghost', 'aria-haspopup': 'dialog',
+        onClick: () => setReview({ ...plan, rev: draftRev, scope }),
         icon: h(IconEditOutlineRegular, { size: 14, 'aria-hidden': true }) }, t('review')),
       restore && h(Button, { size: 'sm', variant: 'ghost', onClick: revert }, t('undo')),
       restore && undo.failed && h('span', { role: 'alert' }, t('stale')),
-      open && h(Preview, { review, apply, cancel: () => setReview(undefined), t }))
+      open && h(Preview, { review, stale: review.scope !== scope, apply, cancel: () => setReview(undefined), t }))
   }
   ctx.effect(() => ctx.locale.register(draftNamespace, draftLabels))
   ctx.slots.inject(name, () => ctx.slots.register({ name, id: draftNamespace, order: 25, locale: draftNamespace },

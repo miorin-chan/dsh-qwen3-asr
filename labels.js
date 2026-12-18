@@ -1,3 +1,5 @@
+import { glossaryLabels } from './glossary-labels.js'
+
 export const labels = {
   zh: {
     incompatible: '当前 DSH 未提供所需的界面组件。请更新 DSH 后重新打开插件页。',
@@ -84,3 +86,5 @@ export const labels = {
     cleanup: 'Упрощать диктовку на китайском', detail: 'Убирает междометия, повторы в начале фраз и пробелы в сокращениях (D S H → DSH). Просмотреть заранее и отменить можно только ручные правки в черновике.', unavailable: 'Включите голосовой ввод и Qwen, затем обновите.', busy: 'Модель занята. Попробуйте позже.', protected: 'Файлы изменены или защищены. Обновите список.', switchFirst: 'Перед удалением смените модель или движок.',
   },
 }
+
+for (const [lang, terms] of Object.entries(glossaryLabels)) Object.assign(labels[lang], terms)

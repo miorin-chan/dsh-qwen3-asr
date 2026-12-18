@@ -148,9 +148,10 @@ export function corrections(text) {
     .sort((a, b) => a.edits[0].start - b.edits[0].start)
 }
 
-export function applyCorrections(text, choices) {
+export function applyCorrections(text, choices, onEdit) {
   const edits = corrections(text).filter(item => choices.includes(item.id)).flatMap(item => item.edits)
   for (const edit of edits.sort((a, b) => b.start - a.start)) {
+    onEdit?.(edit)
     text = text.slice(0, edit.start) + edit.text + text.slice(edit.end)
   }
   return text

@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { KnobsPanel, KnobRow, KNOBS_DANGER_CLASS, KNOBS_PREVIEW_CLASS } from '@miorin/dsh-plugin-knobs-ui'
 import { registerDraft } from './draft.js'
+import { createGlossaryPanel } from './glossary-panel.js'
 import { labels } from './labels.js'
 
 const ns = 'dsh-qwen3-asr'
@@ -24,6 +25,7 @@ function size(n) {
 }
 
 function panel(ui) {
+  const Glossary = ui.Input && ui.Menu && ui.IconChevronDownOutlineRegular ? createGlossaryPanel(ui) : undefined
   const { createElement: h, useState, useEffect, useRef, useId } = React
   const { Button, Modal, StateDot, Switch, Tag, Tooltip, IconRefreshOutlineRegular, IconDownloadOutlineRegular, IconTrashOutlineRegular } = ui
   function Models({ t }) {
@@ -144,6 +146,7 @@ function panel(ui) {
         feedback: cleanupFailed ? { tone: 'alert', text: t(failed.reason) } : undefined,
         control: h(Switch, { label: t('cleanup'), describedBy: detailId, checked: list.cleanup, disabled: busy, onChange: saveCleanup }),
       }),
+      Glossary ? h(Glossary, { t }) : h('p', { role: 'alert' }, t('incompatible')),
       confirm && h(Modal, {
         open: true, tone: 'warning', title: t('confirm'), closeLabel: t('cancel'), onClose: close,
         className: 'q3-remove-modal', contentClassName: 'q3-remove-content',

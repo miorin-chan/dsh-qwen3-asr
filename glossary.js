@@ -35,7 +35,7 @@ function termText(value) {
 
 // Only aliases between distinct keys form edges. A case preference is a terminal,
 // and a long but acyclic chain still means one substitution per original span.
-function cycleKeys(rules) {
+export function cycleKeys(rules) {
   const edges = new Map()
   for (const { from, to } of rules) {
     if (to === null || from === to) continue
@@ -135,7 +135,7 @@ export function compileTerms(effective) {
     if (target && !keys.has(target)) terminal(target).set(null, { to: null })
   }
 
-  function match(text) {
+  function match(text, onSpan) {
     const tokens = Array.from(foldCase(text).matchAll(token), part => ({
       key: /^[\p{Zs}\t]/u.test(part[0]) ? ' ' : part[0], start: part.index,
     }))
@@ -155,6 +155,7 @@ export function compileTerms(effective) {
       if (!rule) continue
       const start = tokens[i].start, end = tokens[last + 1]?.start ?? text.length
       i = last
+      onSpan?.(start, end)
       if (rule.to === null) continue
       const from = text.slice(start, end)
       const to = rule.caseOnly ? keepSpacing(from, rule.to) : rule.to

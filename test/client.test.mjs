@@ -18,7 +18,8 @@ async function browserModule() {
   assert.equal(registrations.length, 1)
   assert.equal(registrations[0].id, manifest.name)
   assert.equal(typeof registrations[0].factory, 'function')
-  for (const path of ['client.js', 'models.js', 'manager.js', 'cleanup.js', 'worker.py']) {
+  for (const path of ['client.js', 'models.js', 'manager.js', 'cleanup.js', 'worker.py', 'glossary.js',
+    'glossary-host.js', 'glossary-source.js', 'case-police.json', 'lobe-names.json', 'licenses']) {
     assert.ok(manifest.files.includes(path))
   }
   return { manifest, client: registrations[0], code }
@@ -43,6 +44,7 @@ test('draft review registers independently of model controls and needs no provid
   const files = await Promise.all(['index.d.ts', 'icons/index.d.ts'].map(file => readFile(new URL(file, types), 'utf8')))
   const declared = new Set(files.flatMap(text => Array.from(text.matchAll(/export (?:declare const |\{ )(\w+)/g), hit => hit[1])))
   const controls = Object.fromEntries([...declared].map(name => [name, name]))
+  for (const name of ['Button', 'Input', 'Menu', 'IconChevronDownOutlineRegular', 'Checkbox', 'Modal']) assert.ok(controls[name], name)
   for (const [available, review] of [[controls, true], [{ ...controls, Switch: undefined }, true],
     [{ ...controls, Checkbox: undefined }, false], [{ ...controls, Modal: undefined }, false], [undefined, false]]) {
     const seen = []
