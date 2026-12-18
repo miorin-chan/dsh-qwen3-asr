@@ -70,8 +70,11 @@ Draft edits, session switches or glossary changes invalidate an old preview.
 You can undo the latest application.
 Matching runs in the composer and sends no glossary entries to the recognizer.
 
-The offline [CasePolice and LobeHub dictionaries](THIRD-PARTY-NOTICES.md) are on by default.
-In Global, turn off the base glossary or use **Check and update** to check npm and fetch release data from GitHub.
+The [offline dictionaries](THIRD-PARTY-NOTICES.md) include CasePolice, LobeHub, asr-polish and Rime Wanxiang.
+Mixed terms keep the original spacing, so `ip地址` becomes `IP地址` and `ip 地址` becomes `IP 地址`.
+Select each transcription alias such as `C 加加 → C++` individually.
+The base glossary is on by default. In Global, turn it off or use **Check and update** to query npm,
+PyPI and GitHub and fetch public release data from GitHub.
 The update sends no recording, draft, workspace or personal terms.
 Failed updates keep the previous version. Personal entries and exceptions survive updates.
 The `qwen3_asr_glossary` tool requires full access for all operations.
