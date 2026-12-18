@@ -74,4 +74,8 @@ test('a clean host installs the native CPU runtime and recognizes Cantonese thro
   assert.match(result.text, /香港/)
   assert.match(result.text, /多謝|多谢/)
   t.diagnostic(`${process.platform} ${process.arch} ${result.inferenceSeconds.toFixed(2)}s`)
+  const { child } = voice.active.worker.session
+  await host.dispose()
+  host = undefined
+  assert.equal(child.exitCode, 0, `Idle Python worker stopped by ${child.signalCode ?? child.exitCode}`)
 })

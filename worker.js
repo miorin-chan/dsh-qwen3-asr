@@ -34,7 +34,7 @@ export class Worker {
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
-    const session = { child, stderr: '', stopping: false }
+    const session = { child, stderr: '', warmed: false, stopping: false }
     this.session = session
     const { promise, resolve, reject } = Promise.withResolvers()
     session.ready = promise
@@ -58,6 +58,7 @@ export class Worker {
       try { message = JSON.parse(line) } catch { return }
       if (message?.type === 'ready') {
         clearTimeout(timer)
+        session.warmed = true
         resolve(session)
       } else if (message?.id === session.requestId) {
         session.complete?.(message.error ? new Error(message.error) : undefined, message)
@@ -117,7 +118,10 @@ export class Worker {
     if (!session) return
     if (session.stopping) return await session.closed
     session.stopping = true
-    session.child.kill('SIGTERM')
+    // A Windows venv launcher can exit before the interpreter releases its files.
+    // EOF lets an idle interpreter exit first. Keep cancellation immediate for busy workers.
+    if (session.warmed && !session.requestId) session.child.stdin.end()
+    else session.child.kill('SIGTERM')
     const timer = setTimeout(() => session.child.kill('SIGKILL'), 3000)
     try {
       await session.closed
