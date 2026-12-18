@@ -101,6 +101,34 @@ test('parallel writes, pending updates, failed storage and malformed requests pr
   await store.close()
 })
 
+test('installing a release keeps personal spellings, masks and the disabled setting across restarts', async () => {
+  const { ctx } = fixture()
+  const store = await openGlossary(ctx, async previous => {
+    const next = structuredClone(previous)
+    next.software.version = '9.3.0'
+    next.software.words.futuretool = 'FutureTool'
+    return next
+  })
+  const global = await save(store, null, [term('github', 'Github')])
+  await save(store, 'a', [term('qwen', null)])
+  const off = await store.run({ action: 'base', enabled: false, workspaceId: null, version: global.version })
+  const before = await resolve(store, 'sa')
+  const tool = glossaryTool(ctx, store)
+  const result = JSON.parse(await tool.execute({ action: 'update', scope: 'global', version: off.version },
+    { agent: { session: { id: 'sa', mode: 'danger-full-access' } } }))
+  assert.equal(result.base.enabled, false)
+  assert.match(result.base.name, /9\.3\.0/)
+  await assert.rejects(check(store, 'sa', before), { code: 'changed' })
+  await store.close()
+  const reopened = await openGlossary(ctx)
+  assert.deepEqual((await list(reopened)).base, result.base)
+  assert.deepEqual((await list(reopened)).rules, global.rules)
+  await reopened.run({ action: 'base', enabled: true, workspaceId: null, version: result.version })
+  const effective = compileTerms((await resolve(reopened, 'sa')).rules)
+  assert.deepEqual(effective.match('github qwen futuretool').map(x => x.to), ['Github', 'FutureTool'])
+  await reopened.close()
+})
+
 test('tool requires full access and uses the same current-workspace store and version checks', async () => {
   const { ctx } = fixture()
   const store = await openGlossary(ctx)

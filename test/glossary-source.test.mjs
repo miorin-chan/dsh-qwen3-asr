@@ -59,7 +59,7 @@ test('explicit refresh pins files, preserves newer snapshots and skips unchanged
 })
 
 test('bad metadata, unsupported license, semantic rewrite or partial network failure retains the old release', async () => {
-  for (const options of [{ version: '../../other' }, { license: 'changed' }, { term: 'Other' }, { error: true }, { oversize: true }]) {
+  for (const options of [{ version: '../../other' }, { license: 'changed' }, { term: 'Other' }, { term: 'My..Tool' }, { error: true }, { oversize: true }]) {
     await assert.rejects(updateSource(initial, controller.signal, upstream(options).fetcher), { code: 'update' })
     assert.deepEqual(initial, bundledGlossary())
   }

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { validateTerms } from './glossary.js'
 
 // Only public dictionary data crosses the network, on an explicit update.
 // Pin every file in a refresh to the same release. Never import upstream code.
@@ -60,6 +61,8 @@ export function prepareSource({ software, ai }) {
     if (!dictionary.has(name.toLowerCase())) dictionary.set(name.toLowerCase(), name)
   }
   const rules = Array.from(dictionary, ([from, to]) => ({ from, to }))
+  // Every published spelling must also be a valid personal override or mask.
+  for (const rule of rules) validateTerms([rule])
   return {
     rules,
     info: {
@@ -120,7 +123,8 @@ export async function updateSource(previous, signal, fetcher = fetch) {
     ])
     if (software === previous.software && ai === previous.ai) return previous
     const next = { software, ai }
-    prepareSource(next)
+    const { rules } = prepareSource(next)
+    check(rules.length >= prepareSource(previous).rules.length * 0.9)
     return next
   } catch {
     throw Object.assign(new Error('Dictionary update failed'), { code: 'update' })
