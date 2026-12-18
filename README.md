@@ -54,6 +54,28 @@ Only the homophone rule for 绘画 and 会话 consults recent context, using up 
 from each of the last three loaded user prompt previews in this session.
 These local rules require no additional model and never submit text.
 
+## Glossary
+
+On the Qwen plugin page, open **Glossary → Manage** and choose **Global** or a workspace by name and path.
+Add a preferred spelling such as `GitHub`.
+For other changes, add one explicit alias per entry, such as `Deep Seek Harness` for `DeepSeek Harness`.
+Each personal layer holds up to 1,000 entries.
+For a given input, a workspace rule overrides your profile-wide spelling, which overrides the base glossary.
+Disable a match to keep its original text or restore inheritance to remove an override.
+
+**Review dictation** shows the source and lets you choose each occurrence independently.
+Only changes to letter case are preselected for terms.
+Review aliases before applying them.
+Draft edits, session switches or glossary changes invalidate an old preview.
+You can undo the latest application.
+Matching runs in the composer and sends no glossary entries to the recognizer.
+
+The offline [CasePolice and LobeHub dictionaries](THIRD-PARTY-NOTICES.md) are on by default.
+In Global, turn off the base glossary or use **Check and update** to check npm and fetch release data from GitHub.
+The update sends no recording, draft, workspace or personal terms.
+Failed updates keep the previous version. Personal entries and exceptions survive updates.
+The `qwen3_asr_glossary` tool requires full access for all operations.
+
 ## Configuration
 
 | Configuration | Default | Purpose |
@@ -77,6 +99,8 @@ In a source checkout, run `pnpm install --frozen-lockfile` and `npm run build` b
 `npm test` builds the browser module and runs the tests.
 `npm run check` also checks that the browser build is current.
 Use `npm pack --dry-run --json` to inspect the package.
+To test isolated workspaces, persistence and owner access, run `test/glossary-host.test.mjs` in the DSH Node runtime
+with `DSH_INSTALL_DIR` pointing to the DSH installation and `QWEN3_GLOSSARY_DESKTOP=1`.
 To execute the GPU integration test, set `QWEN3_MLX_FIXTURES` to the absolute path
 of the experiment's fixture directory containing the 2.19 s `brief.wav` and 104.84 s `long.wav`,
 then run `npm test` with the model and environment installed.
