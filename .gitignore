@@ -1,6 +1,7 @@
 node_modules/
 /client.js
 .mlx-runtime/
+.onnx-runtime/
 __pycache__/
 *.tgz
 .DS_Store

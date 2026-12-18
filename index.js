@@ -3,13 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MlxWorker } from './mlx-worker.js'
-import { installRuntime, runtimeReady } from './mlx-runtime.js'
-import { MODELS, ModelStore } from './models.js'
+import { Worker } from './worker.js'
+import { installRuntime, runtimeReady, targetFor } from './runtime.js'
+import { MLX_MODELS, ONNX_MODELS, ModelStore } from './models.js'
 import { openPreferences, registerManager } from './manager.js'
 
 const LANGUAGES = ['auto', 'zh', 'en', 'yue', 'ja', 'ko']
-const RUNTIME = fileURLToPath(new URL('./.mlx-runtime/', import.meta.url))
+const PROVIDER_ID = 'qwen3-asr-1.7b'
 const SOURCE = 'https://huggingface.co'
 
 // Strip only a recognized Qwen language header, never a literal tag within dictation.
@@ -29,12 +29,13 @@ function transcriptText(raw) {
     : text
 }
 
-// Downloads may overlap a recording on another model. Only the GPU queue owns
+// Downloads may overlap a recording on another model. Only the inference queue owns
 // worker transitions, so a switch cannot interrupt a running transcription.
 class Runtime {
-  constructor(config) {
-    this.directory = config.runtimeDirectory ?? RUNTIME
-    this.python = config.pythonPath ?? join(this.directory, 'venv', 'bin', 'python')
+  constructor(config, target) {
+    this.target = target
+    this.directory = config.runtimeDirectory ?? fileURLToPath(new URL(`./.${target.backend}-runtime/`, import.meta.url))
+    this.python = config.pythonPath ?? join(this.directory, target.venv, ...target.python)
     if (!isAbsolute(this.python)) throw new Error('Qwen3-ASR pythonPath must be an absolute path')
     this.managed = config.pythonPath == null
     this.store = new ModelStore({ runtimeDirectory: this.directory, modelDirectory: config.modelDirectory })
@@ -43,15 +44,15 @@ class Runtime {
   }
 
   async check() {
-    this.probe ??= runtimeReady(this.python, this.lifetime.signal)
+    this.probe ??= runtimeReady(this.target, this.python, this.lifetime.signal)
     const available = await this.probe
     if (!available) this.probe = undefined
     return available
   }
 
   async install(signal) {
-    if (!this.managed) throw new Error('The configured pythonPath cannot run MLX on the Apple GPU')
-    await installRuntime(this.directory, this.python, signal)
+    if (!this.managed) throw new Error(`The configured pythonPath cannot run Qwen3-ASR with ${this.target.backend}`)
+    await installRuntime(this.target, this.directory, this.python, signal)
     this.probe = Promise.resolve(true)
   }
 
@@ -136,7 +137,6 @@ class Preparation {
         if (previous) await previous
         signal.throwIfAborted()
         this.set({ phase: 'checking', step: 'check', startedAt: Date.now() })
-        if (process.platform !== 'darwin' || process.arch !== 'arm64') throw new Error('MLX requires an Apple Silicon Mac')
         const { model } = this.provider
         const { complete } = await runtime.store.inspect(model)
         if (!download && !complete) return this.set({ phase: 'unprepared' })
@@ -184,7 +184,8 @@ class Recognizer {
     this.formal = model.id === 'qwen3-asr-formal-0.6b'
     this.hotwords = (config.hotwords ?? '').split(',').map(word => word.trim()).filter(Boolean)
     this.preparation = new Preparation(this)
-    this.worker = new MlxWorker({
+    this.worker = new Worker({
+      backend: runtime.target.backend,
       pythonPath: runtime.python, modelDirectory: runtime.store.directory(model), maxNewTokens: config.maxNewTokens ?? 2048,
       onExit: (error) => {
         if (this.preparation.snapshot().phase !== 'ready') return
@@ -192,7 +193,7 @@ class Recognizer {
       },
     })
     this.info = {
-      id: MODELS[0].id, name: model.name, location: 'host-local',
+      id: PROVIDER_ID, name: model.name, location: 'host-local',
       languages: this.formal ? ['auto', 'zh'] : LANGUAGES,
       downloadSources: [SOURCE],
       setupEstimate: {
@@ -295,13 +296,21 @@ class VoiceInput {
 export const name = 'qwen3-asr-provider'
 export const inject = ['speechToText', 'storageDomain']
 
+// Cordis treats constructible callbacks as classes and would not await registration.
 export async function apply(ctx, config = {}) {
-  const runtime = new Runtime(config)
-  const models = MODELS.map(model => new Recognizer(model, runtime, config))
+  return registerVoice(ctx, config, targetFor(process, config))
+}
+
+export async function registerVoice(ctx, config, target) {
+  if (!target) return registerManager(ctx)
+  const runtime = new Runtime(config, target)
+  const mlx = target.backend === 'mlx'
+  const catalog = mlx ? MLX_MODELS : ONNX_MODELS
+  const models = catalog.map(model => new Recognizer(model, runtime, config))
   const preferences = await openPreferences(ctx)
   const saved = preferences.get('voice')
-  const legacy = config.modelDirectory || (await runtime.store.inspect(MODELS[0]).catch(() => undefined))?.complete
-  const fallback = legacy ? MODELS[0].id : 'qwen3-asr-0.6b-8bit'
+  const legacy = mlx && (config.modelDirectory || (await runtime.store.inspect(MLX_MODELS[0]).catch(() => undefined))?.complete)
+  const fallback = mlx && !legacy ? 'qwen3-asr-0.6b-8bit' : catalog[0].id
   runtime.selected = models.find(item => item.model.id === saved?.model) ?? models.find(item => item.model.id === fallback)
   const provider = new VoiceInput(runtime, models, preferences, () => ctx.bail('miorin/speech/transform'))
   ctx.effect(() => {

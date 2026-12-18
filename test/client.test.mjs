@@ -18,7 +18,8 @@ async function browserModule() {
   assert.equal(registrations.length, 1)
   assert.equal(registrations[0].id, manifest.name)
   assert.equal(typeof registrations[0].factory, 'function')
-  for (const path of ['client.js', 'models.js', 'manager.js', 'worker.py', 'licenses']) {
+  for (const path of ['client.js', 'models.js', 'manager.js', 'worker.py', 'worker.js', 'runtime.js',
+    'requirements-mlx.txt', 'requirements-onnx.txt', 'licenses']) {
     assert.ok(manifest.files.includes(path))
   }
   assert.doesNotMatch(manifest.files.join(' '), /glossary|cleanup|case-police|lobe-names|wanxiang|asr-polish/)
@@ -92,5 +93,11 @@ test('all manager locales translate the same actions, status messages and named 
     const { meta } = JSON.parse(await readFile(new URL(`../locale/${locale}.json`, import.meta.url)))
     assert.ok(meta.title && meta.description)
     assert.doesNotMatch(meta.description, /1\.7B/)
+    assert.match(entries.cpuTip, /ONNX/)
+    assert.doesNotMatch(entries.cpuTip, /MLX/)
+    assert.match(entries.unsupported, /Windows/)
+    assert.match(entries.unsupported, /2\.27/)
+    const detail = await readFile(new URL('../' + meta.detail, import.meta.url), 'utf8')
+    for (const target of ['Linux', 'Windows', 'Mac']) assert.ok(detail.includes(target), `${locale}: ${target}`)
   }
 })

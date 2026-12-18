@@ -1,18 +1,21 @@
 # Saisie vocale (Qwen3-ASR)
 
-Enregistrez comme d’habitude dans DSH.
-Une fois l’enregistrement arrêté, Qwen transcrit l’intégralité de la prise sur le Mac à puce Apple qui exécute DSH.
+Quand vous arrêtez l’enregistrement, Qwen le transcrit en entier sur l’ordinateur qui exécute DSH,
+sans envoyer l’audio à un serveur externe.
+Tous les modèles standard de Qwen3-ASR reconnaissent le chinois et l’anglais dans un même enregistrement.
 
-**Les quatre modèles standard de Qwen3-ASR reconnaissent le chinois et l’anglais dans un même enregistrement.**
-Les modèles 0.6B et 1.7B existent chacun en version 4 bits et 8 bits.
+- Les **Mac à puce Apple** proposent cinq modèles MLX.
+  Les modèles 0.6B et 1.7B existent en 4 et 8 bits.
+  Le modèle par défaut est **0.6B 8 bits**.
+  Qwen réutilise le modèle 1.7B 8 bits déjà téléchargé.
+  Le modèle expérimental **FormalASR** peut reformuler le chinois parlé en chinois écrit.
+- Sur **Mac à processeur Intel**, sous **Windows** (x64 ou ARM64) et sous **Linux** (x64 ou ARM64,
+  glibc 2.27+), le modèle ONNX Q8 utilise le processeur local (CPU).
+  Choisissez **0.6B** (par défaut) ou 1.7B.
 
-- Nous conseillons **0.6B 8 bits** pour son équilibre entre vitesse de transcription, précision et mémoire utilisée.
-- **FormalASR** est un modèle expérimental qui peut reformuler le chinois parlé en chinois écrit.
+Activez la **Saisie vocale** intégrée et ce plugin.
+Téléchargez et sélectionnez un modèle, puis cliquez sur **Utiliser pour la dictée**.
+Si Qwen est déjà actif, cliquez sur **Choisir** à côté du modèle voulu.
 
-Activez **Saisie vocale** intégrée et ce plugin.
-Choisissez un modèle et cliquez sur **Utiliser pour la dictée**.
-Si vous utilisez déjà Qwen, cliquez sur **Choisir** pour changer de modèle.
-Le plugin réutilise votre téléchargement 1.7B 8 bits existant.
-Le téléchargement seul ne modifie pas votre moteur de saisie vocale.
-
-La désactivation de ce plugin arrête Qwen et conserve vos modèles téléchargés.
+Le téléchargement ne change pas le moteur actif.
+La désactivation du plugin arrête Qwen et conserve les modèles téléchargés.

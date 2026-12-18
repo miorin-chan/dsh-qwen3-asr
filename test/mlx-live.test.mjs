@@ -40,7 +40,7 @@ test('warms one resident MLX process, then transcribes first, repeated and long 
     assert.equal(provider.worker.session.child.pid, pid)
     if (label === 'long') {
       assert.match(result.text, /Please keep the original audio/)
-      assert.match(result.text, /Blue Lantern/)
+      assert.match(result.text, /The backup folder is called Blue Lantern/i)
     }
     results.push([label, result.inferenceSeconds])
   }

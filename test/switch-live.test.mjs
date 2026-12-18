@@ -9,7 +9,7 @@ test('one DSH provider switches between all five cached models and transcribes a
   skip: !directory && 'Set QWEN3_SWITCH_FIXTURES to the prepared integration fixture directory', timeout: 180_000,
 }, async t => {
   const { voice, request, dispose } = await mount({
-    runtimeDirectory: join(directory, 'runtime'), modelDirectory: resolve('.mlx-runtime/model'),
+    runtimeDirectory: join(directory, 'runtime'), modelDirectory: process.env.QWEN3_MLX_LEGACY ?? resolve('.mlx-runtime/model'),
     pythonPath: resolve('.mlx-runtime/venv/bin/python'),
   })
   t.after(dispose)

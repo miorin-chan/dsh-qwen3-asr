@@ -1,18 +1,20 @@
 # Entrada de voz (Qwen3-ASR)
 
-Graba como de costumbre en DSH.
-Al detener la grabación, Qwen transcribe la grabación completa en el Mac con chip de Apple que ejecuta DSH.
+Al detener la grabación, Qwen la transcribe por completo en el equipo que ejecuta DSH sin subir el audio a la nube.
+Todos los modelos estándar de Qwen3-ASR reconocen chino e inglés en una misma grabación.
 
-**Los cuatro modelos estándar de Qwen3-ASR reconocen chino e inglés en una misma grabación.** Tanto el 0.6B
-como el 1.7B existen en versión de 4 y 8 bits.
-
-- Recomendamos **0.6B de 8 bits** por su equilibrio entre velocidad de transcripción, precisión y uso de memoria.
-- **FormalASR** es un modelo experimental que puede reformular el chino hablado como chino escrito.
+- Los **Mac con chip de Apple** ofrecen cinco modelos MLX.
+  Tanto 0.6B como 1.7B tienen versiones de 4 y 8 bits.
+  El modelo predeterminado es **0.6B de 8 bits**.
+  Qwen reutiliza la descarga de 1.7B de 8 bits si ya existe.
+  El modelo experimental **FormalASR** puede reformular el chino hablado como chino escrito.
+- En **Mac con Intel**, **Windows** (x64 o ARM64) y **Linux** (x64 o ARM64, glibc 2.27+),
+  la CPU local ejecuta el modelo ONNX Q8 que elijas.
+  Puedes usar **0.6B** (predeterminado) o 1.7B.
 
 Activa la **Entrada de voz** integrada y este plugin.
-Elige un modelo y pulsa **Usar para dictado**.
-Si ya usas Qwen, pulsa **Cambiar** para cambiar de modelo.
-El plugin reutiliza tu descarga existente de 1.7B de 8 bits.
-Descargar por sí solo no cambia tu motor de voz.
+Descarga y selecciona un modelo y pulsa **Usar para dictado**.
+Si ya usas Qwen, pulsa **Cambiar** junto al modelo que prefieras.
 
-Desactivar este plugin detiene Qwen y conserva tus modelos descargados.
+La descarga no cambia el motor activo.
+Al desactivar el plugin, Qwen se detiene y los modelos descargados se conservan.

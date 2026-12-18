@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Saisie vocale (Qwen3-ASR)",
-    "description": "Téléchargez et choisissez des modèles pour transcrire vos enregistrements en local sur un Mac avec puce Apple.",
+    "description": "Téléchargez et choisissez des modèles pour transcrire vos enregistrements en local sous macOS, Windows et Linux.",
     "detail": "docs/DETAIL.fr.md"
   }
 }

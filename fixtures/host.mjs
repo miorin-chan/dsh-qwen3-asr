@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
-import { apply } from '../index.js'
+import { apply, registerVoice } from '../index.js'
+import { targetFor } from '../runtime.js'
 
-export async function mount(config = {}, records = new Map()) {
+export const apple = targetFor({ platform: 'darwin', arch: 'arm64' })
+export const cpu = targetFor({ platform: 'darwin', arch: 'x64' })
+
+export async function mount(config = {}, records = new Map(), target) {
   const effects = []
   const providers = new Map()
   let selection = 'other'
@@ -36,10 +40,11 @@ export async function mount(config = {}, records = new Map()) {
     connection: { fetch: { register(value) { route = value; return () => { route = undefined } } } },
     tools: { register(value) { tool = value; return () => { tool = undefined } } },
   }
-  await apply(ctx, config)
-  assert.equal(providers.size, 1)
+  if (target === undefined) await apply(ctx, config)
+  else await registerVoice(ctx, config, target)
+  assert.equal(providers.size, target === null ? 0 : 1)
   const voice = providers.get('qwen3-asr-1.7b')
-  assert.ok(voice)
+  if (target !== null) assert.ok(voice)
   assert.equal(route.path, '/api/qwen3-asr/models')
   async function request(body, status = 200) {
     const result = await route.fetch(new Request('http://localhost' + route.path, body && {
@@ -55,5 +60,5 @@ export async function mount(config = {}, records = new Map()) {
     assert.equal(route, undefined)
     assert.equal(tool, undefined)
   }
-  return { voice, provider: voice.active, request, route, tool, ctx, dispose, records }
+  return { voice, provider: voice?.active, request, route, tool, ctx, dispose, records }
 }

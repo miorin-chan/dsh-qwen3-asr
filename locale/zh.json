@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "语音输入（Qwen3-ASR）",
-    "description": "按需下载和切换语音模型，在 Apple Silicon Mac 上本地转写录音。",
+    "description": "按需下载和切换语音模型，在 macOS、Windows 和 Linux 上本地转写录音。",
     "detail": "docs/DETAIL.md"
   }
 }

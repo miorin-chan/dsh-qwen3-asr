@@ -5,12 +5,15 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import * as qwen from '../index.js'
-import { MODELS } from '../models.js'
+import { MLX_MODELS, ONNX_MODELS } from '../models.js'
 
-const fixtures = process.env.QWEN3_DSH_FIXTURES
-test('DSH routes a single canonical recording, persists choices and releases the route on disable', {
-  skip: !fixtures && 'Run in the DSH Node runtime with QWEN3_DSH_FIXTURES', timeout: 90_000,
-}, async t => {
+for (const [backend, key] of [['mlx', 'QWEN3_DSH_FIXTURES'], ['onnx', 'QWEN3_DSH_ONNX_FIXTURES']]) {
+  test(`DSH routes ${backend} audio, persists choices and releases the route on disable`, {
+    skip: !process.env[key] && `Run in the DSH Node runtime with ${key}`, timeout: 90_000,
+  }, t => exerciseController(t, process.env[key], backend === 'onnx'))
+}
+
+async function exerciseController(t, fixtures, cpuOnly) {
   const load = createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))
   const { Context } = load('@deepseek-ai/cordis')
   const directory = await mkdtemp(join(tmpdir(), 'qwen-dsh-'))
@@ -19,7 +22,7 @@ test('DSH routes a single canonical recording, persists choices and releases the
     await ctx.fiber.dispose()
     await rm(directory, { recursive: true, force: true })
   })
-  const providerId = MODELS[0].id
+  const providerId = MLX_MODELS[0].id
   ctx.provide('systemPrompt', { tools: () => () => {} })
   ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'workspace-write' }) })
   for (const [name, config] of [
@@ -36,9 +39,10 @@ test('DSH routes a single canonical recording, persists choices and releases the
   const fetch = (body, peer = connection.browserPeer) => handler.fetch(new Request('http://localhost/api/qwen3-asr/models', body && {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }), peer)
-  const config = {
-    runtimeDirectory: join(fixtures, 'runtime'), pythonPath: resolve('.mlx-runtime/venv/bin/python'),
-    modelDirectory: resolve('.mlx-runtime/model'),
+  const runtimeDirectory = join(fixtures, 'runtime')
+  const config = cpuOnly ? { runtimeDirectory, cpuOnly } : {
+    runtimeDirectory, pythonPath: resolve('.mlx-runtime/venv/bin/python'),
+    modelDirectory: process.env.QWEN3_MLX_LEGACY ?? resolve('.mlx-runtime/model'),
   }
   assert.equal((await fetch()).status, 404)
   const mounted = await ctx.plugin(qwen, config)
@@ -56,7 +60,7 @@ test('DSH routes a single canonical recording, persists choices and releases the
   const audioBase64 = (await readFile(join(fixtures, 'canonical/brief.wav'))).toString('base64')
   await assert.rejects(controller.transcribe({ audioBase64: 'Zm9v' }, signal))
   assert.match((await controller.transcribe({ audioBase64 }, signal)).text, /今天下午三点开会/)
-  const target = MODELS[2]
+  const target = cpuOnly ? ONNX_MODELS[1] : MLX_MODELS[2]
   const choice = await fetch({ action: 'select', id: target.id })
   assert.equal(choice.status, 200)
   assert.equal((await choice.json()).models.find(m => m.active).id, target.id)
@@ -72,4 +76,4 @@ test('DSH routes a single canonical recording, persists choices and releases the
   assert.ok(restored.using && !('cleanup' in restored))
   assert.equal(restored.models.find(m => m.active).removable, false)
   await reloaded.dispose()
-})
+}

@@ -1,4 +1,4 @@
-"""Resident MLX Qwen3-ASR worker. Stdout is reserved for the JSON protocol."""
+"""Resident Qwen3-ASR worker. Stdout is reserved for the UTF-8 JSON protocol."""
 
 import contextlib
 import json
@@ -21,24 +21,59 @@ def read_wav(path):
         return np.frombuffer(wav.readframes(wav.getnframes()), dtype='<i2').astype(np.float32) / 32768
 
 
-def generate(model, audio, language=None, hotwords=None):
-    return model.generate(
-        audio, language=language, hotwords=hotwords, temperature=0.0,
-        max_tokens=int(os.environ['QWEN3_MAX_NEW_TOKENS']), chunk_duration=1200,
-    )
-
-
-with contextlib.redirect_stdout(sys.stderr):
+def load_mlx(directory, max_tokens):
     import mlx.core as mx
-    import numpy as np
     from mlx_audio.stt.utils import load_model
 
     if not mx.metal.is_available():
         raise RuntimeError('Qwen3-ASR requires MLX with an Apple GPU')
     mx.set_default_device(mx.gpu)
-    model = load_model(Path(os.environ['QWEN3_MODEL_DIR']))
+    model = load_model(directory)
+
+    def generate(audio, language=None, hotwords=None):
+        return model.generate(
+            audio, language=language, hotwords=hotwords, temperature=0.0,
+            max_tokens=max_tokens, chunk_duration=1200,
+        ).text
+
+    return generate
+
+
+def load_onnx(directory, max_tokens):
+    import sherpa_onnx
+
+    # Only pass ASCII paths to the native model loader, even on a Windows
+    # profile with a non-ASCII name. WAV paths are absolute and opened by Python.
+    os.chdir(directory)
+    recognizer = sherpa_onnx.OfflineRecognizer.from_qwen3_asr(
+        conv_frontend='conv_frontend.onnx', encoder='encoder.int8.onnx',
+        decoder='decoder.int8.onnx', tokenizer='.', provider='cpu', num_threads=4,
+        # ~1560 audio tokens at 120 s, plus prompt and up to 2048 output tokens.
+        # The default 512-token cache truncates long recordings before decoding.
+        max_total_len=4096, max_new_tokens=max_tokens,
+    )
+    languages = {'zh': 'Chinese', 'en': 'English', 'yue': 'Cantonese', 'ja': 'Japanese', 'ko': 'Korean'}
+
+    def generate(audio, language=None, hotwords=None):
+        stream = recognizer.create_stream()
+        if language:
+            stream.set_option('language', languages[language])
+        if hotwords:
+            stream.set_option('hotwords', ','.join(hotwords))
+        stream.accept_waveform(16000, audio)
+        recognizer.decode_stream(stream)
+        return stream.result.text
+
+    return generate
+
+
+with contextlib.redirect_stdout(sys.stderr):
+    import numpy as np
+
+    load = {'mlx': load_mlx, 'onnx': load_onnx}[os.environ['QWEN3_BACKEND']]
+    generate = load(Path(os.environ['QWEN3_MODEL_DIR']), int(os.environ['QWEN3_MAX_NEW_TOKENS']))
     # Execute the inference path once per process without reading a microphone.
-    generate(model, np.zeros(16000, dtype=np.float32))
+    generate(np.zeros(16000, dtype=np.float32))
 send({'type': 'ready'})
 
 for line in sys.stdin:
@@ -51,9 +86,9 @@ for line in sys.stdin:
         started = time.perf_counter()
         pcm = read_wav(request['wavPath'])
         with contextlib.redirect_stdout(sys.stderr):
-            result = generate(model, pcm, request.get('language'), request.get('hotwords'))
+            text = generate(pcm, request.get('language'), request.get('hotwords'))
         send({
-            'id': request_id, 'text': result.text, 'audioSeconds': len(pcm) / 16000,
+            'id': request_id, 'text': text, 'audioSeconds': len(pcm) / 16000,
             'inferenceSeconds': time.perf_counter() - started,
         })
     except Exception as error:

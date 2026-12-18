@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Голосовой ввод (Qwen3-ASR)",
-    "description": "Скачивайте и выбирайте модели для локального распознавания речи на Mac с чипом Apple.",
+    "description": "Скачивайте и выбирайте модели для локального распознавания речи в macOS, Windows и Linux.",
     "detail": "docs/DETAIL.ru.md"
   }
 }

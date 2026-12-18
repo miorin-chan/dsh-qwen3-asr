@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url'
 
 const WORKER_PATH = fileURLToPath(new URL('./worker.py', import.meta.url))
 
-export class MlxWorker {
-  constructor({ pythonPath, modelDirectory, maxNewTokens, onExit }) {
+export class Worker {
+  constructor({ backend, pythonPath, modelDirectory, maxNewTokens, onExit }) {
+    this.backend = backend
     this.onExit = onExit
     this.pythonPath = pythonPath
     this.modelDirectory = modelDirectory
@@ -16,16 +17,18 @@ export class MlxWorker {
 
   async ensureStarted() {
     if (this.session?.stopping) await this.session.closed
-    if (this.disposed) throw new Error('Qwen3-ASR MLX worker was disposed')
+    if (this.disposed) throw new Error('Qwen3-ASR worker was disposed')
     return await (this.session ?? this.start()).ready
   }
 
   start() {
-    const child = spawn(this.pythonPath, ['-I', '-u', WORKER_PATH], {
+    const child = spawn(this.pythonPath, ['-I', '-X', 'utf8', '-u', WORKER_PATH], {
+      windowsHide: true,
       env: {
         ...process.env,
         HF_HUB_OFFLINE: '1',
         TRANSFORMERS_OFFLINE: '1',
+        QWEN3_BACKEND: this.backend,
         QWEN3_MODEL_DIR: this.modelDirectory,
         QWEN3_MAX_NEW_TOKENS: String(this.maxNewTokens),
       },
@@ -36,7 +39,7 @@ export class MlxWorker {
     const { promise, resolve, reject } = Promise.withResolvers()
     session.ready = promise
     const timer = setTimeout(() => {
-      reject(new Error(`Qwen3-ASR MLX warmup timed out: ${session.stderr}`))
+      reject(new Error(`Qwen3-ASR ${this.backend} warmup timed out: ${session.stderr}`))
       void this.stop(session)
     }, 120_000)
     child.stderr.setEncoding('utf8').on('data', (chunk) => {
@@ -64,7 +67,7 @@ export class MlxWorker {
       child.once('close', (code, signal) => {
         lines.close()
         if (this.session === session) this.session = undefined
-        const error = new Error(`Qwen3-ASR MLX worker exited (${code ?? signal}): ${session.stderr.trim()}`)
+        const error = new Error(`Qwen3-ASR ${this.backend} worker exited (${code ?? signal}): ${session.stderr.trim()}`)
         fail(error)
         closed()
         if (!this.disposed) this.onExit?.(session.stopping ? undefined : error)
@@ -78,7 +81,7 @@ export class MlxWorker {
       signal.throwIfAborted()
       const session = await this.ensureStarted()
       signal.throwIfAborted()
-      if (this.session !== session || session.stopping) throw new Error('Qwen3-ASR MLX worker stopped')
+      if (this.session !== session || session.stopping) throw new Error('Qwen3-ASR worker stopped')
       return await new Promise((resolve, reject) => {
         const id = randomUUID()
         const cancel = (error) => {

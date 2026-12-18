@@ -1,17 +1,18 @@
 # Voice input (Qwen3-ASR)
 
-Record as usual in DSH. When you stop, Qwen transcribes the full recording on the Apple Silicon Mac running DSH.
+When you stop recording, Qwen transcribes the entire clip on the DSH host without uploading audio.
+All standard Qwen3-ASR models support Chinese and English in the same recording.
 
-**All four standard Qwen3-ASR models support Chinese and English in the same recording.** Both 0.6B and 1.7B come
-in 4-bit and 8-bit versions.
-
-- We recommend **0.6B 8-bit** for its balance of transcription speed, accuracy and memory use.
-- **FormalASR** is an experimental model that may rephrase spoken Chinese into written Chinese.
+- **Apple Silicon Macs** offer five MLX models.
+  Both 0.6B and 1.7B come in 4-bit and 8-bit versions.
+  The default is **0.6B 8-bit**. Qwen reuses existing 1.7B 8-bit downloads.
+  The experimental **FormalASR** model may rephrase spoken Chinese as written Chinese.
+- On **Intel Macs**, **Windows** (x64 or ARM64) and **Linux** (x64 or ARM64, glibc 2.27+), Qwen runs on the local CPU.
+  Choose either ONNX Q8 model, **0.6B** (default) or 1.7B.
 
 Enable the built-in **Voice input** and this plugin.
-Choose a model and click **Use for voice input**.
-If you already use Qwen, click **Switch** to change models.
-The plugin reuses your existing 1.7B 8-bit download.
-Downloading alone leaves your voice engine unchanged.
+Download and select a model, then click **Use for voice input**.
+If Qwen is already active, click **Switch** to change models.
 
-Disabling this plugin stops Qwen and keeps your downloaded models.
+Downloading alone leaves your voice engine unchanged.
+Disabling the plugin stops Qwen and keeps your downloaded models.

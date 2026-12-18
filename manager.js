@@ -1,5 +1,3 @@
-import { MODELS } from './models.js'
-
 const valueSchema = {
   parse(value) {
     if (typeof value?.model !== 'string') throw new Error('Invalid voice preference')
@@ -25,6 +23,15 @@ const error = (code, message) => Object.assign(new Error(message), { code })
 const busy = () => error('busy', 'Wait for the current model operation to finish.')
 
 export function createManager(speech, voice) {
+  if (!voice) {
+    return {
+      async run(input) {
+        if (input?.action !== 'list') throw error('invalid', 'Unsupported Qwen3-ASR platform.')
+        return { backend: 'unsupported', using: false, busy: false, models: [] }
+      },
+      settled() {},
+    }
+  }
   const { runtime, models } = voice
   const { store, lifetime } = runtime
   const selected = () => speech.snapshot().selection.providerId === voice.info.id
@@ -34,7 +41,7 @@ export function createManager(speech, voice) {
     const files = await Promise.all(models.map(item => store.inspect(item.model).catch(() => null)))
     const using = selected()
     return {
-      using, busy: !!runtime.installing || !!mutation,
+      backend: runtime.target.backend, using, busy: !!runtime.installing || !!mutation,
       models: models.map((item, index) => {
         const { id, name, bytes } = item.model
         const file = files[index]
@@ -44,7 +51,7 @@ export function createManager(speech, voice) {
         return {
           id, name, bytes, active, installed: file?.bytes ?? 0, complete: file?.complete ?? false,
           removable: !!file?.removable && !protectedModel && !item.inFlight,
-          external: index === 0 && !!store.override, preparing: !!item.preparation.downloading,
+          external: store.external(item.model), preparing: !!item.preparation.downloading,
           phase: !file ? 'failed' : item.removing ? 'removing' : state.phase,
           ...(state.phase === 'downloading' && { completed: state.completedBytes, total: state.totalBytes }),
           ...(state.phase === 'failed' && { message: state.message.slice(0, 360) }),
@@ -144,8 +151,8 @@ export function registerManager(ctx, voice) {
       parameters: {
         type: 'object', required: ['action'], additionalProperties: false,
         properties: {
-          action: { type: 'string', enum: ACTIONS },
-          id: { type: 'string', enum: MODELS.map(model => model.id), description: 'Model for prepare, cancel, select or use.' },
+          action: { type: 'string', enum: voice ? ACTIONS : ['list'] },
+          ...(voice && { id: { type: 'string', enum: voice.models.map(item => item.model.id), description: 'Model for prepare, cancel, select or use.' } }),
         },
       },
       output: { schema: { type: 'string' }, render: (_, text) => [{ type: 'text', text }] },

@@ -8,7 +8,7 @@ import { mount } from '../fixtures/host.mjs'
 const supported = process.platform === 'darwin' && process.arch === 'arm64'
 const fixture = process.env.QWEN3_MLX_FRESH_SETUP
 
-test('an empty runtime waits for Prepare and joins repeated clicks', { skip: !supported, timeout: 5_000 }, async (t) => {
+test('an empty runtime waits for Prepare and joins repeated clicks', { timeout: 5_000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'qwen-prepare-test-'))
   const { provider, dispose } = await mount({ runtimeDirectory: join(dir, 'runtime') })
   t.after(async () => { await dispose(); await rm(dir, { recursive: true, force: true }) })
@@ -36,7 +36,7 @@ test('an empty runtime waits for Prepare and joins repeated clicks', { skip: !su
   assert.equal(setup.mock.callCount(), 3)
 })
 
-test('Prepare never modifies an externally managed Python override', { skip: !supported }, async (t) => {
+test('Prepare never modifies an externally managed Python override', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'qwen-prepare-test-'))
   const runtimeDirectory = join(dir, 'runtime')
   const { provider, dispose } = await mount({ runtimeDirectory, pythonPath: join(dir, 'missing-python') })

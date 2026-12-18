@@ -10,7 +10,7 @@ const styles = `
 [data-dsh-aggregate-member] .q3-models .knobs-heading{display:none}
 .q3-models .q3-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .q3-models .q3-tool{width:28px;padding:0}
-.q3-models progress{display:block;max-width:100%;width:240px;height:6px;margin-top:4px;accent-color:var(--dsw-alias-state-business-primary)}
+.q3-models progress{display:block;max-width:100%;width:240px;height:6px;margin-top:4px;accent-color:var(--dsw-alias-brand-primary)}
 .q3-remove-modal[role=dialog]{max-height:100%}
 .q3-remove-modal .q3-remove-content{min-height:0;overflow:auto;overflow-wrap:anywhere}
 .q3-remove-modal .q3-confirm{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 90%,var(--dsw-alias-label-primary))}
@@ -31,6 +31,7 @@ function panel(ui) {
     const [pending, setPending] = useState()
     const [confirm, setConfirm] = useState()
     const current = useRef()
+    const checkingSelection = useRef()
     const refresh = async body => {
       // A scheduled progress read may race a click. Never interrupt a mutation.
       if (current.current?.writing) return
@@ -43,14 +44,28 @@ function panel(ui) {
         setPending(body)
       }
       try {
-        const response = await fetch(new URL('api/qwen3-asr/models', document.baseURI), {
+        const url = new URL('api/qwen3-asr/models', document.baseURI)
+        // A switch can queue behind a 180 s transcription and a 120 s warmup.
+        // The host continues after a transport timeout. Recheck without resubmitting.
+        const switching = body?.action === 'select'
+        const timeout = AbortSignal.timeout(switching ? 330000 : 150000)
+        const response = await fetch(url, {
           ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-          cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(150000)]),
+          cache: 'no-store', signal: AbortSignal.any([controller.signal, timeout]),
+        }).catch(error => {
+          if (!switching || controller.signal.aborted) throw error
+          checkingSelection.current = body.id
+          return fetch(url, { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) })
         })
         const data = await response.json()
         if (controller.signal.aborted) return
-        if (response.ok && Array.isArray(data.models)) setList(data)
-        else {
+        if (response.ok && Array.isArray(data.models)) {
+          setList(data)
+          if (checkingSelection.current && !data.busy) {
+            if (!data.models.some(item => item.active && item.id === checkingSelection.current)) setFailed('changed')
+            checkingSelection.current = undefined
+          }
+        } else {
           if (data.catalog) setList(data.catalog)
           const reason = ['busy', 'protected', 'changed'].includes(data.error) ? data.error : data.error === 'prepare' ? 'unprepared' : 'failed'
           setFailed(reason)
@@ -88,8 +103,11 @@ function panel(ui) {
       const usable = complete && ['standby', 'ready', 'waking'].includes(phase)
       const checking = ['checking', 'waking', 'loading', 'cancelling', 'removing'].includes(phase) || item.preparing || pending?.id === id
       const cancelling = phase === 'cancelling' || pending?.action === 'cancel' && pending.id === id
-      const hint = ({ 'qwen3-asr-0.6b-8bit': 'recommended', 'qwen3-asr-0.6b-4bit': 'light', 'qwen3-asr-formal-0.6b': 'formal' })[id]
-      const title = item.name.replace(' (MLX, ', ' · ').replace(', experimental', '').replace(')', '')
+      const hint = ({
+        'qwen3-asr-0.6b-8bit': 'recommended', 'qwen3-asr-0.6b-onnx': 'recommended',
+        'qwen3-asr-0.6b-4bit': 'light', 'qwen3-asr-formal-0.6b': 'formal',
+      })[id]
+      const title = item.name.replace(' (MLX, ', ' · ').replace(' (ONNX, CPU, ', ' · CPU · ').replace(', experimental', '').replace(')', '')
       const measured = phase === 'downloading' && item.total && item.completed < item.total
       const progress = measured ? Math.min(.999, (installed + item.completed) / bytes) : undefined
       const status = phase === 'removing' || pending?.action === 'remove' && pending.id === id ? t('removing')
@@ -123,13 +141,14 @@ function panel(ui) {
     }
     const close = () => setConfirm(undefined)
     const removable = confirm && list.models.some(m => m.id === confirm.id && m.installed === confirm.installed && m.removable)
+    const unsupported = list?.backend === 'unsupported'
     const summary = h('div', { className: `q3-summary ${KNOBS_PREVIEW_CLASS}` },
-      list && t('stored', { size: size(list.models.reduce((sum, model) => sum + model.installed, 0)) }),
+      list && !unsupported && t('stored', { size: size(list.models.reduce((sum, model) => sum + model.installed, 0)) }),
       tool('refresh', IconRefreshOutlineRegular, () => void refresh(), { disabled: !!pending }))
     return h(KnobsPanel, { scope: ns, className: 'q3-models', role: 'region', 'aria-label': t('title'),
       heading: t('title'), headingAction: summary, keepHeadingInAggregate: true, styles },
-      h('p', { className: KNOBS_PREVIEW_CLASS }, t('tip')),
-      list && !list.using && h('p', { className: KNOBS_PREVIEW_CLASS, role: 'status' }, t('other')),
+      list && h('p', { className: KNOBS_PREVIEW_CLASS }, t(unsupported ? 'unsupported' : list.backend === 'onnx' ? 'cpuTip' : 'tip')),
+      list && !unsupported && !list.using && h('p', { className: KNOBS_PREVIEW_CLASS, role: 'status' }, t('other')),
       failed && h('p', { className: KNOBS_PREVIEW_CLASS, role: 'alert' }, t(failed)),
       !list && !failed && h('progress', { 'aria-label': t('loading') }),
       list?.models.map(row),

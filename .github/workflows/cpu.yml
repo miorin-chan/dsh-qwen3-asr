@@ -1,0 +1,29 @@
+name: Qwen3-ASR CPU
+
+# Each host downloads the pinned 0.6B model. Run explicitly for platform validation.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  transcribe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Verify platform selection, downloads and model management
+        run: node --test test/platform.test.mjs test/models.test.mjs test/manager.test.mjs test/provider.test.mjs test/mlx-setup.test.mjs
+      - name: Install the native runtime and transcribe a Cantonese clip
+        env:
+          QWEN3_ONNX_FRESH_SETUP: '1'
+        run: node --test test/onnx-live.test.mjs

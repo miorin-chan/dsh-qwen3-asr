@@ -3,18 +3,17 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { mount } from '../fixtures/host.mjs'
+import { apple, mount } from '../fixtures/host.mjs'
 
 test('registers the existing voice provider ID and unregisters on disposal', async () => {
   const modelDirectory = await mkdtemp(join(tmpdir(), 'dsh-qwen-test-'))
-  const { voice, provider, dispose } = await mount({ modelDirectory, runtimeDirectory: modelDirectory })
+  const { voice, provider, dispose } = await mount({ modelDirectory, runtimeDirectory: modelDirectory }, undefined, apple)
   try {
     assert.equal(voice.info.id, 'qwen3-asr-1.7b')
     assert.equal(voice.info.name, 'Qwen3-ASR 1.7B (MLX, 8-bit)')
     assert.equal(provider.info.location, 'host-local')
     await provider.inspect()
-    const supported = process.platform === 'darwin' && process.arch === 'arm64'
-    assert.equal(provider.preparation.snapshot().phase, supported ? 'unprepared' : 'failed')
+    assert.equal(provider.preparation.snapshot().phase, 'unprepared')
   } finally {
     await dispose()
     await rm(modelDirectory, { recursive: true, force: true })

@@ -3,17 +3,17 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { mount } from '../fixtures/host.mjs'
-import { MODELS } from '../models.js'
+import { apple, mount } from '../fixtures/host.mjs'
+import { MLX_MODELS } from '../models.js'
 
-const [legacy, other, small, tiny, formal] = MODELS
+const [legacy, other, small, tiny, formal] = MLX_MODELS
 const audio = new Uint8Array(44)
 const defaults = { language: 'auto', audio }
 const turn = () => new Promise(resolve => setImmediate(resolve))
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'qwen-manager-'))
-  const host = await mount({ runtimeDirectory: root })
+  const host = await mount({ runtimeDirectory: root }, undefined, apple)
   t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true }) })
   const { voice, tool } = host
   await Promise.all(voice.models.map(entry => entry.inspect()))
@@ -41,7 +41,7 @@ async function fixture(t) {
 test('the owner route and agent share a catalog, validate inputs and reserve deletion for the UI', async t => {
   const { request, route, ctx, voice, invoke, installed, available } = await fixture(t)
   const initial = await request()
-  assert.equal(initial.models.length, MODELS.length)
+  assert.equal(initial.models.length, MLX_MODELS.length)
   assert.deepEqual(initial.models.filter(m => m.active).map(m => m.id), [small.id])
   assert.equal(initial.using, false)
   assert.ok(!('cleanup' in initial))
@@ -115,7 +115,7 @@ test('an existing profile retains the selected model and any unowned preference 
   assert.deepEqual(records.get('voice'), { model: tiny.id, cleanup: true })
   const root = await mkdtemp(join(tmpdir(), 'qwen-reopen-'))
   t.after(() => rm(root, { recursive: true, force: true }))
-  const reloaded = await mount({ runtimeDirectory: root }, records)
+  const reloaded = await mount({ runtimeDirectory: root }, records, apple)
   t.after(reloaded.dispose)
   assert.equal(reloaded.provider.model, tiny)
   assert.ok(!('cleanup' in await reloaded.request()))
@@ -150,7 +150,7 @@ test('switch waits for ongoing inference, and failed warmup leaves the previous 
 })
 
 test('downloading another model does not interrupt, replace or notify the selected recognizer', {
-  skip: process.platform !== 'darwin' || process.arch !== 'arm64', timeout: 5_000,
+  timeout: 5_000,
 }, async t => {
   const { voice, runtime, available, request, ctx, invoke, installed, recognizer } = await fixture(t)
   available(small)
