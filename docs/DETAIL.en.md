@@ -2,7 +2,13 @@
 
 Record as usual in DSH. Qwen transcribes the full recording locally on Apple Silicon when you stop.
 
-Start with 0.6B 8-bit or reuse your existing 1.7B 8-bit download.
+**All four standard Qwen3-ASR models support Chinese and English in the same recording.** Both 0.6B and 1.7B come
+in 4-bit and 8-bit versions.
+
+- We recommend **0.6B 8-bit** for its balance of transcription speed, accuracy and memory use.
+- **FormalASR** is an experimental model that may rephrase spoken Chinese into written Chinese.
+
+The plugin reuses your existing 1.7B 8-bit download.
 Choose a model and click **Use for voice input**.
 Downloading alone leaves your voice engine unchanged.
 

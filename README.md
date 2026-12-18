@@ -17,13 +17,16 @@ First-time setup installs a shared Python and MLX environment using GitHub, PyPI
 Cancelling a download keeps completed files for a retry.
 Downloading leaves the current engine unchanged.
 
+All four standard Qwen3-ASR models support Chinese and English in the same recording.
+Both 0.6B and 1.7B come in 4-bit and 8-bit versions.
+
 | Model | Model files | Notes |
 | --- | --- | --- |
-| Qwen3-ASR 0.6B 8-bit | 1.01 GB | Default for new installations |
+| Qwen3-ASR 0.6B 8-bit | 1.01 GB | Recommended default for new installations. Balances transcription speed, accuracy and memory use |
 | Qwen3-ASR 0.6B 4-bit | 713 MB | Smallest option |
 | Qwen3-ASR 1.7B 8-bit | 2.47 GB | Original model, reused in place when present |
 | Qwen3-ASR 1.7B 4-bit | 1.61 GB | Smaller 1.7B download |
-| FormalASR 0.6B BF16 | 1.58 GB | Experimental Chinese model that may rephrase speech |
+| FormalASR 0.6B BF16 | 1.58 GB | Experimental model that may rephrase spoken Chinese into written Chinese |
 
 Managed tools, models and Python live under `.mlx-runtime/`, outside Git and the npm package.
 The first recording after a restart loads the selected model.
