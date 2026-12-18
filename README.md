@@ -2,43 +2,76 @@
 
 [中文](README.zh.md) · [Design](DESIGN.md)
 
-Runs Qwen3-ASR 1.7B (8-bit) on the Apple Silicon GPU through MLX Audio.
-The existing DSH recorder is unchanged.
-A separate Python process loads the model and runs one synthetic warmup before reporting ready.
-It stays resident across recordings.
+Use the DSH recorder with one local voice engine on Apple Silicon.
+The plugin receives a complete WAV when recording stops and returns the final text once.
+It runs MLX Audio locally and keeps one warmed Python worker across recordings.
+DSH defaults to 120 seconds and 4 MiB per recording.
 
 ## Setup
 
-On an Apple Silicon Mac, enable DSH's built-in **Voice input** bundle and install this plugin.
-In **Plugins → Voice input** (or the microphone setup button), select `Qwen3-ASR 1.7B (MLX, 8-bit)`
-and click **Download and prepare**.
-The plugin installs its own Python and MLX dependencies if needed, downloads the model (about 2.47 GB), and warms it up.
-No terminal, Homebrew, or preinstalled Python is required.
-First-time setup needs access to GitHub, PyPI, and Hugging Face.
-Already working environments and downloaded model files are reused.
+Enable the built-in **Voice input** and **Voice input (Qwen3-ASR)** bundles in **Plugins**.
+Open the Qwen plugin page, download a model, choose it and click **Use for voice input**.
+Once Qwen is your voice engine, use **Switch** to change the model.
+The built-in **Download and prepare** action prepares the current Qwen model.
+First-time setup installs a shared Python and MLX environment using GitHub, PyPI and Hugging Face.
+Cancelling a download keeps completed files for a retry.
+Downloading leaves the current engine unchanged.
 
-The plugin keeps its managed tools, model and Python environment in `.mlx-runtime/`, outside Git and the npm package.
-The previous ONNX cache is not read or removed.
-The worker uses the local MLX snapshot and disables remote model lookups.
+| Model | Model files | Notes |
+| --- | --- | --- |
+| Qwen3-ASR 0.6B 8-bit | 1.01 GB | Default for new installations |
+| Qwen3-ASR 0.6B 4-bit | 713 MB | Smallest option |
+| Qwen3-ASR 1.7B 8-bit | 2.47 GB | Original model, reused in place when present |
+| Qwen3-ASR 1.7B 4-bit | 1.61 GB | Smaller 1.7B download |
+| FormalASR 0.6B BF16 | 1.58 GB | Experimental Chinese model that may rephrase speech |
+
+Managed tools, models and Python live under `.mlx-runtime/`, outside Git and the npm package.
+The first recording after a restart loads the selected model.
+Switch away from the model in use before deleting it.
+Deletion requires confirmation and verifies the pinned file hashes.
+Unrelated files and old ONNX caches stay in place.
+SenseVoice and cloud engines remain available from the built-in settings.
+
+## Chinese dictation
+
+Automatic cleanup is off by default.
+It removes some initial filler sounds and false starts before Qwen returns text.
+These changes cannot be undone from the draft.
+For literal dictation, use a regular Qwen3-ASR model with cleanup off.
+
+**Review dictation** independently offers a preview for eligible single-line drafts, including typed or pasted text.
+Check each proposed correction before applying it.
+You can undo the change until you edit the draft again.
+Only the homophone rule for 绘画 and 会话 consults recent context, using up to 240 characters
+from each of the last three loaded user prompt previews in this session.
+These local rules require no additional model and never submit text.
+
+## Configuration
 
 | Configuration | Default | Purpose |
 | --- | --- | --- |
 | `runtimeDirectory` | `.mlx-runtime` in the plugin directory | Absolute path for plugin-managed files |
 | `pythonPath` | `venv/bin/python` under `runtimeDirectory` | Absolute path to an externally managed MLX Python environment. The plugin never installs into a configured override |
-| `modelDirectory` | `model` under `runtimeDirectory` | Absolute path to the pinned MLX model files |
+| `modelDirectory` | `model` under `runtimeDirectory` | Override for the original 1.7B 8-bit model. External folders cannot be deleted |
 | `maxNewTokens` | `2048` | Maximum output tokens per recording |
 | `hotwords` | empty | Comma-separated prompt hints. Experimental and may leak into the transcript |
 
-DSH supplies the full recording at stop, with a 120 s / 4 MiB limit.
-This provider decodes the whole recording in one call and returns final text once.
-No live captions or cloud fallback.
-`auto`, `zh`, `en`, `yue`, `ja`, and `ko` remain available.
+Other models live in `models/<model-id>` under `runtimeDirectory`.
+Model choice and automatic cleanup are profile-local.
+Qwen3-ASR accepts `auto`, `zh`, `en`, `yue`, `ja` and `ko`.
+FormalASR uses Chinese for both `auto` and `zh`. The `qwen3_asr_models` tool lists downloads.
+Changing settings or preparing models with the tool requires full access.
+Deletion is available only on the plugin page.
 
 ## Checks
 
-Run `npm test` for Host syntax and automated tests, and `npm pack --dry-run --json` to check the package contents.
+In a source checkout, run `pnpm install --frozen-lockfile` and `npm run build` before linking the plugin in DSH.
+`npm test` builds the browser module and runs the tests.
+`npm run check` also checks that the browser build is current.
+Use `npm pack --dry-run --json` to inspect the package.
 To execute the GPU integration test, set `QWEN3_MLX_FIXTURES` to the absolute path
 of the experiment's fixture directory containing the 2.19 s `brief.wav` and 104.84 s `long.wav`,
 then run `npm test` with the model and environment installed.
 Set `QWEN3_MLX_FRESH_SETUP` to the absolute path of `brief.wav` to also test the full fresh Prepare flow.
 This test downloads the model and runtime again into a temporary directory and removes it after the run.
+See the [integration notes](docs/MLX-VERIFICATION.md) for the five-model and DSH controller fixtures.
