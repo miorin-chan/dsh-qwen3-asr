@@ -20,11 +20,34 @@ test('automatic cleanup only shortens clear introductory hesitations and false s
   }
 })
 
+test('filters isolated pauses in recordings with negative words and numbers while preserving the message', () => {
+  for (const [original, expected] of [
+    ['效果不错。呃，请帮我检查，呃，看看为什么没有过滤掉。', '效果不错。请帮我检查，看看为什么没有过滤掉。'],
+    ['其实已经打开了，嗯，所有的选项。但是好像，呃，呃这样的词汇还是没有被过滤掉，呃，你帮我看一下为什么。',
+      '其实已经打开了所有的选项。但是好像，呃这样的词汇还是没有被过滤掉，你帮我看一下为什么。'],
+    ['呃，呃，帮我，呃，看看。呃呃，不要删除。', '帮我看看。不要删除。'],
+    ['已经打开了。嗯，所有的选项。', '已经打开了。所有的选项。'],
+    ['第 2 个选项，呃，呃，先别改，等我确认。', '第 2 个选项，先别改，等我确认。'],
+    ['请，呃，呃，检查，嗯，看看日志。', '请检查，看看日志。'],
+    ['请检查, 呃, DSH 的界面。 呃，先别改。', '请检查, DSH 的界面。 先别改。'],
+    ['呃，do not submit.', 'do not submit.'], ['呃，周五发货。', '周五发货。'],
+    ['呃，我想，我想设置 8080 端口。', '我想，我想设置 8080 端口。'],
+    ['呃，只有我确认才发。', '只有我确认才发。'], ['呃，我想，我想等待批准。', '我想，我想等待批准。'],
+    ['呃，先不要改动。', '先不要改动。'], ['呃，端口八零八零。', '端口八零八零。'],
+    ['我想，我想查看。别提交。', '我想查看。别提交。'],
+  ]) {
+    assert.equal(cleanTranscript(original), expected)
+    assert.equal(cleanTranscript(expected), expected)
+    assert.ok(draftSuggestions(original).includes('cleanup'))
+    assert.equal(reviseDraft(original, ['cleanup']), expected)
+  }
+})
+
 test('preserves denials, dates, conditions, emphasis, agreement and actual corrections', () => {
   for (const original of ['', '非常非常重要。', '嗯，我同意。', '额，预算有限。', '呃，', '我想，我想。',
-    '先提交，不对，先别提交，等我确认。', '呃，别发送。', '我想，我想如果完成再提交。',
-    '呃，我想，我想设置 8080 端口。', '呃，只有我确认才发。', '呃，我想，我想等待批准。',
-    '改到周一，不对，改到周二。', '呃，先不要改动。', '呃，do not submit.', '呃，周五发货。', '呃，端口八零八零。']) {
+    '先提交，不对，先别提交，等我确认。', '我想，我想如果完成再提交。', '改到周一，不对，改到周二。',
+    '嗯。', '嗯，没问题。', '你说，嗯，好的。', '嗯嗯，我明白。', '呃，呃。', '呃逆怎么办？', '这个字是呃。',
+    '这个，呃，这个词怎么读？', '他说，嗯哼，听到了。', '过滤呃这样的词。', '呃，这个字怎么写？']) {
     assert.equal(cleanTranscript(original), original)
   }
 })

@@ -35,7 +35,8 @@ SenseVoice and cloud engines remain available from the built-in settings.
 ## Chinese dictation
 
 Automatic cleanup is off by default.
-It removes some initial filler sounds and false starts before Qwen returns text.
+It removes isolated Chinese fillers at the start of a sentence or within it, and some repeated openings.
+Dates and negations are preserved. A standalone acknowledgment such as 嗯 stays in the transcript.
 These changes cannot be undone from the draft.
 For literal dictation, use a regular Qwen3-ASR model with cleanup off.
 
