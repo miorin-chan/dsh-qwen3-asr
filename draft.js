@@ -1,4 +1,4 @@
-import { cleanTranscript, canReviewTranscript } from './cleanup.js'
+import { cleanHesitations, joinInitials, canReviewTranscript } from './cleanup.js'
 import { applyCorrections, corrections, tidyPunctuation } from './corrections.js'
 
 const draftNamespace = 'dsh-qwen3-asr-draft'
@@ -14,12 +14,18 @@ const draftLabels = {
 }
 
 const previewLabels = {
-  zh: ['原稿', '应用后', '整理多余标点'], en: ['Original', 'After editing', 'Tidy extra punctuation'],
-  ja: ['元の文', '変更後', '余分な句読点を整理'], de: ['Original', 'Nach der Änderung', 'Überflüssige Satzzeichen entfernen'],
-  fr: ['Original', 'Après modification', 'Retirer la ponctuation superflue'], es: ['Original', 'Resultado', 'Quitar puntuación sobrante'],
-  pt: ['Original', 'Resultado', 'Remover pontuação em excesso'], ru: ['Исходный текст', 'Результат', 'Убрать лишние знаки препинания'],
+  zh: ['原稿', '应用后', '整理多余标点', '去掉缩写字母间的空格'],
+  en: ['Original', 'After editing', 'Tidy extra punctuation', 'Join spaced initials'],
+  ja: ['元の文', '変更後', '余分な句読点を整理', '略語の空白を削除'],
+  de: ['Original', 'Nach der Änderung', 'Überflüssige Satzzeichen entfernen', 'Abkürzungen zusammenziehen'],
+  fr: ['Original', 'Après modification', 'Retirer la ponctuation superflue', 'Regrouper les lettres des sigles'],
+  es: ['Original', 'Resultado', 'Quitar puntuación sobrante', 'Unir las letras de las siglas'],
+  pt: ['Original', 'Resultado', 'Remover pontuação em excesso', 'Juntar as letras das siglas'],
+  ru: ['Исходный текст', 'Результат', 'Убрать лишние знаки препинания', 'Убрать пробелы в сокращениях'],
 }
-for (const [lang, [before, after, punctuation]] of Object.entries(previewLabels)) Object.assign(draftLabels[lang], { before, after, punctuation })
+for (const [lang, [before, after, punctuation, initials]] of Object.entries(previewLabels)) {
+  Object.assign(draftLabels[lang], { before, after, punctuation, initials })
+}
 
 const artTerms = /幅|画布|画笔|绘图|绘制|美术|作者|作品|构图|图层|画家|画作|插画|水彩|素描|临摹|涂鸦|艺术|绘画(?:课|工具|软件|风格|板|技|教程|创作|功能|模式)|\b(?:drawing|painting|canvas)\b/iu
 const sessionTerms = /聊天|对话|会话|侧边栏|消息|输入框|上下文|历史记录|草稿|\bsessions?(?:id)?\b/iu
@@ -37,8 +43,9 @@ const isRepair = choice => choice === 'repair' || choice.startsWith('repair:')
 export function draftSuggestions(text, topic = '') {
   if (!canReviewTranscript(text)) return []
   const choices = []
-  const clean = cleanTranscript(text)
+  const clean = cleanHesitations(text)
   if (clean !== text) choices.push('cleanup')
+  if (joinInitials(clean) !== clean) choices.push('initials')
   if (tidyPunctuation(clean) !== clean) choices.push('punctuation')
   for (const fix of corrections(clean)) choices.push(fix.id)
   if (text.includes('绘画') && text.indexOf('绘画') === text.lastIndexOf('绘画') && !artTerms.test(text) && topic !== 'art') {
@@ -49,24 +56,26 @@ export function draftSuggestions(text, topic = '') {
 }
 
 export function initialChoices(choices) {
-  return choices.filter(choice => choice === 'cleanup')
+  return choices.filter(choice => choice === 'cleanup' || choice === 'initials')
 }
 
 // Never transfer consent to a different replacement when toggling cleanup.
 export function toggleSuggestion(draft, included, choice, checked) {
   const next = checked ? [...included, choice] : included.filter(item => item !== choice)
   if (choice !== 'cleanup') return next
-  const plain = corrections(draft), clean = corrections(cleanTranscript(draft))
+  const plain = corrections(draft), clean = corrections(cleanHesitations(draft))
   return next.filter(id => !isRepair(id) || clean.some(a => a.id === id &&
     plain.some(b => b.id === id && a.from === b.from && a.to === b.to)))
 }
 
 export function reviseDraft(text, choices) {
   if (!canReviewTranscript(text)) return text
-  if (choices.includes('cleanup')) text = cleanTranscript(text)
+  if (choices.includes('cleanup')) text = cleanHesitations(text)
   if (choices.some(isRepair)) text = applyCorrections(text, choices)
   if (choices.includes('punctuation')) text = tidyPunctuation(text)
   if (choices.includes('session') || choices.includes('recent')) text = text.replace('绘画', '会话')
+  // Joining letters can reveal a different correction. Leave it for the next review.
+  if (choices.includes('initials')) text = joinInitials(text)
   return text
 }
 
@@ -95,7 +104,7 @@ export function registerDraft(ctx, React, ui) {
     const [failed, setFailed] = useState(false)
     const beforeId = useId()
     const afterId = useId()
-    const base = included.includes('cleanup') ? cleanTranscript(review.draft) : review.draft
+    const base = included.includes('cleanup') ? cleanHesitations(review.draft) : review.draft
     const fixes = corrections(base)
     const result = reviseDraft(review.draft, included)
     function option(choice, index) {

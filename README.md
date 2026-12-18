@@ -36,14 +36,17 @@ SenseVoice and cloud engines remain available from the built-in settings.
 
 Automatic cleanup is off by default and only affects Qwen transcripts.
 It removes clear Chinese hesitations, stray punctuation around them and some repeated openings.
+It joins runs of three to five spaced capital letters and common pairs such as `U I` and `A I`.
+For example, `检查 D S H 的 A P I` becomes `检查 DSH 的 API`.
+Explicit lists such as `三个选项是 A B C` keep their spaces.
 Dates and negations are preserved. A standalone acknowledgment such as 嗯 stays in the transcript.
 These changes cannot be undone from the draft.
 For literal dictation, use a regular Qwen3-ASR model with cleanup off.
 
 **Review dictation** works on eligible single-line drafts while the plugin is enabled,
 including cloud or local transcripts and text you type or paste.
-Only the filler and false start option is preselected.
-Review extra punctuation, homophones and each correction separately before applying them.
+The options to remove hesitations and false starts and to join initials are preselected.
+You can uncheck either one. Review extra punctuation, homophones and each correction separately before applying them.
 A later sentence can correct a unique earlier reference in the same unsent draft, such as changing 周三 to 周五.
 The rules cover a limited set of phrases and leave ambiguous corrections for you to edit.
 You can review remaining suggestions or undo the latest change until you edit the draft again.

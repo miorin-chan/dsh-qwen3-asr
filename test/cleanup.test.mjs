@@ -1,12 +1,67 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { cleanTranscript } from '../cleanup.js'
-import { draftSuggestions, recentTopic, registerDraft, replaceDraft, reviseDraft, toggleSuggestion } from '../draft.js'
+import { draftSuggestions, initialChoices, recentTopic, registerDraft, replaceDraft, reviseDraft, toggleSuggestion } from '../draft.js'
 
 const topic = (...prompts) => recentTopic({ navigation: { items: () => prompts.map(prompt => ({ prompt })) } })
 const preview = (text, context) => reviseDraft(text, draftSuggestions(text, context))
 
-test('automatic cleanup only shortens clear introductory hesitations and false starts', () => {
+test('joins spoken initials without inventing spaces, changing case or touching adjacent words', () => {
+  for (const [original, expected] of [
+    ['D S H', 'DSH'], ['检查 A P I 的设置。', '检查 API 的设置。'],
+    ['看看D S H的插件。', '看看DSH的插件。'], ['我说的是 D S H 的输入框。', '我说的是 DSH 的输入框。'],
+    ['检查 U I 和 A I 的设置，先别提交，等我确认。', '检查 UI 和 AI 的设置，先别提交，等我确认。'],
+    ['  H T T P S 和 J S O N 版本 2.0。', '  HTTPS 和 JSON 版本 2.0。'],
+    ['请打开 D\u3000S\u00a0H，检查 A  P I。', '请打开 DSH，检查 API。'],
+    ['Use D S H with the local A P I.', 'Use DSH with the local API.'],
+    ['D S H 不要用空格隔开。', 'DSH 不要用空格隔开。'],
+    ['我选择 D S H 作为输入引擎。', '我选择 DSH 作为输入引擎。'],
+    ['先看 D S H 的插件，保留空格的是 A P I。', '先看 DSH 的插件，保留空格的是 A P I。'],
+    ['请看 M L X，接着比较 A B C 三个选项。', '请看 MLX，接着比较 A B C 三个选项。'],
+  ]) {
+    assert.equal(cleanTranscript(original), expected, original)
+    assert.equal(cleanTranscript(expected), expected)
+    const choices = draftSuggestions(original)
+    assert.deepEqual(choices, ['initials'])
+    assert.deepEqual(initialChoices(choices), choices)
+    assert.equal(reviseDraft(original, choices), expected)
+    assert.equal(reviseDraft(original, []), original)
+  }
+})
+
+test('keeps ordinary words, literal spacing, commands, identifiers and lists intact', () => {
+  for (const text of [
+    '看看 DSH 的插件。', '切换 A B 两组。', 'I am a developer.', '把 Plan B 放在后面。', 'I have a cat.',
+    '三个选项是 A B C。', 'A B C 分别代表什么？', '坐标 X Y Z', '按键 W A S D。', '依次按下 D S H。',
+    '请依次按 A B C。', 'A B C 是三个选项。', '三种选择是 A B C。', '有 A B C 三个版本。', '按顺序按 W A S D。',
+    '这三个选项是 a b c。', '看一下 x y z。', 'D、S、H', 'D,S,H', 'D S\nH', 'D\tS\tH', 'D S H A P I',
+    'D S H 中间保留空格。', '请用空格隔开 D S H。', '逐字读出 D S H。', '保留「D S H」。',
+    'D S H 每个字母间加空格。', 'D S H，请保留空格。', 'A B C 三种选项。',
+    'fooD S H', 'D S Hello', 'D S H2', 'D S H_key', 'v2D S H', 'S S H host', 'g i t status',
+    'git switch D S H', '`D S H`', '文件在 /tmp/D S H', 'D S H\n下一行', 'D S H' + '。'.repeat(4096),
+  ]) {
+    assert.equal(cleanTranscript(text), text, text)
+    assert.deepEqual(draftSuggestions(text), [], text)
+    assert.equal(reviseDraft(text, ['initials']), text)
+  }
+})
+
+test('the initials option is independent of hesitations and cannot opt into a newly exposed repair', () => {
+  const raw = '呃，看一下 D S H。周三，不对，周五。先别发，等我确认。'
+  const choices = draftSuggestions(raw)
+  assert.deepEqual(initialChoices(choices), ['cleanup', 'initials'])
+  assert.equal(reviseDraft(raw, initialChoices(choices)), cleanTranscript(raw))
+  assert.equal(reviseDraft(raw, ['initials']), '呃，看一下 DSH。周三，不对，周五。先别发，等我确认。')
+  assert.equal(reviseDraft(raw, ['cleanup']), '看一下 D S H。周三，不对，周五。先别发，等我确认。')
+  assert.equal(reviseDraft(raw, choices), '看一下 DSH。周五。先别发，等我确认。')
+  assert.equal(reviseDraft(raw, toggleSuggestion(raw, choices, 'initials', false)), '看一下 D S H。周五。先别发，等我确认。')
+  const separate = '先提交D S H。不对，先别提交D S H。等我确认。'
+  assert.deepEqual(draftSuggestions(separate), ['initials'])
+  assert.equal(preview(separate), '先提交DSH。不对，先别提交DSH。等我确认。')
+  assert.deepEqual(initialChoices(draftSuggestions(preview(separate))), [])
+})
+
+test('automatic cleanup shortens clear introductory hesitations and false starts', () => {
   const cases = [
     ['呃，我想，我想把当前绘画移到侧边栏。', '我想把当前绘画移到侧边栏。'],
     ['我觉得我觉得这样可以。呃，帮我，帮我试一下。', '我觉得这样可以。帮我试一下。'],
@@ -159,8 +214,9 @@ test('protects drawing even inside a chat project and during a topic switch', ()
 })
 
 test('one native undoable compare-and-set, including stale draft and busy rejection', () => {
-  const state = { draft: '呃，我想，我想查看草稿。', draftRev: 34, occurrences: [], phase: 'plain' }
-  const result = cleanTranscript(state.draft)
+  const state = { draft: '呃，我想，我想查看 D S H 草稿。', draftRev: 34, occurrences: [], phase: 'plain' }
+  const result = reviseDraft(state.draft, initialChoices(draftSuggestions(state.draft)))
+  assert.equal(result, '我想查看 DSH 草稿。')
   const writes = []
   const actions = { captureInsertion: () => ({ draftRev: 34 }), insertText: (...args) => { writes.push(args); return true } }
   for (const patch of [{ draftRev: 35 }, { phase: 'sending' }, { attachmentIds: ['image'] }, { occurrences: [{ offset: 0 }] }]) {
@@ -171,6 +227,9 @@ test('one native undoable compare-and-set, including stale draft and busy reject
   assert.deepEqual(writes, [])
   assert.equal(replaceDraft(actions, state, result), true)
   assert.deepEqual(writes, [[result, { start: 0, end: state.draft.length, draftRev: 34 }]])
+  const next = { ...state, draft: result, draftRev: 35 }
+  assert.equal(replaceDraft({ ...actions, captureInsertion: () => ({ draftRev: 35 }) }, next, state.draft), true)
+  assert.deepEqual(writes[1], [state.draft, { start: 0, end: result.length, draftRev: 35 }])
 })
 
 test('registration is scoped to the composer dock, releases translations and never requests the microphone', () => {

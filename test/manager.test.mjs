@@ -76,9 +76,9 @@ test('automatic cleanup is opt-in, leaves metadata and risky edits alone, and pi
   await request({ action: 'cleanup', enabled: true })
   assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: '我想查看会话。' })
   assert.equal(transcribe.mock.calls[0].arguments[0].language, null)
-  const mixed = '效果不错。呃，已经打开了，嗯，所有选项。请把这个，呃，插件拆开，，呃，，别发送，呃。'
+  const mixed = '效果不错。呃，已经打开了，嗯，所有选项。请把这个，呃，插件拆开，，呃，，别发送，呃。检查 D S H 的 A P I。'
   transcribe.mock.mockImplementation(async () => ({ ...source, text: mixed }))
-  assert.equal((await voice.transcribe(defaults, t.signal)).text, '效果不错。已经打开了所有选项。请把这个插件拆开，别发送。')
+  assert.equal((await voice.transcribe(defaults, t.signal)).text, '效果不错。已经打开了所有选项。请把这个插件拆开，别发送。检查 DSH 的 API。')
   await request({ action: 'cleanup', enabled: false })
   assert.equal((await voice.transcribe(defaults, t.signal)).text, mixed)
   await request({ action: 'cleanup', enabled: true })

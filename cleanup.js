@@ -51,7 +51,7 @@ function removeAttached(match, comma, offset, sentence) {
   return match
 }
 
-export function cleanTranscript(text) {
+export function cleanHesitations(text) {
   if (!canReviewTranscript(text)) return text
   // Some recognizers put the pause in a sentence of its own.
   const spoken = /[^呃嗯，,、\s。！？!?；;]/u.test(text)
@@ -63,4 +63,32 @@ export function cleanTranscript(text) {
     if (preserveOpening.test(body)) return body
     return body.replace(/^(\s*)(我想|我先|我觉得|我打算|帮我|请帮我|我们先|我希望)(?:[，,、 ]*\2)+(?=[\p{Script=Han}A-Za-z])/u, '$1$2')
   })
+}
+
+// Match a whole run, then check its length. Never take a prefix of a longer
+// spelling or consume whitespace around the abbreviation (including tabs).
+const initials = /(?<![\p{Script=Latin}\p{N}_-])[A-Z](?:\p{Zs}+[A-Z](?![\p{Script=Latin}\p{N}_-]))+/gu
+const commonPair = /^(?:AI|UI|UX|ID|IP|PC|OS|JS|TS|VR|AR|DB|PR)$/u
+const listBefore = /(?:(?:选项|[个种]选择|坐标|按键|快捷键|变量|字母表)(?:是|有|为|分别是)?|(?:分别|依次|逐个|逐一|按顺序)(?:按下?|输入)?)[：:]?$/u
+const listAfter = /^(?:分别|依次|逐个|逐一|是?[这那]?[两二三四五几\d][个种](?:选项|字母|按键|变量|坐标|版本|方案))/u
+const explicitSpacing = /(?<!不|别|不要)(?:保留空格|用空格|加空格|分开写)|(?<!用)空格(?:隔开|分开|分隔)|不要连写|别连写/u
+const clauseBreak = /[，,。！？；;]/u
+
+export function joinInitials(text) {
+  if (!canReviewTranscript(text)) return text
+  return text.replace(initials, (run, start) => {
+    const joined = run.replace(/\p{Zs}/gu, '')
+    if (joined.length > 5 || (joined.length === 2 && !commonPair.test(joined)) || protectedDraft.test(joined)) return run
+    const left = text.slice(Math.max(0, start - 20), start).trimEnd()
+    const right = text.slice(start + run.length, start + run.length + 20).trimStart()
+    if (listBefore.test(left) || listAfter.test(right)) return run
+    // A request about another phrase should not protect this one as well.
+    if (explicitSpacing.test(left.split(clauseBreak).at(-1)) || explicitSpacing.test(right.split(clauseBreak, 1)[0])) return run
+    if (/^[，,]\s*(?:请)?(?:保留空格|分开写|不要连写|别连写)/u.test(right)) return run
+    return joined
+  })
+}
+
+export function cleanTranscript(text) {
+  return joinInitials(cleanHesitations(text))
 }
