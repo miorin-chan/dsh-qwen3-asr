@@ -65,10 +65,19 @@ test('removing a hesitation repairs only its own punctuation and keeps real clau
     assert.equal(cleanTranscript(cleaned), cleaned)
     assert.equal(reviseDraft(original, ['cleanup']), cleaned)
   }
-  for (const text of ['呃？', '嗯。嗯，好的。', '呃，呃。', '呃。呃。', '甲、乙、丙。真的？！', '话说回来，标点……别动。',
+  for (const text of ['呃？', '呃。这个字怎么写？', '这个字读作，呃。', '嗯。嗯，好的。', '呃，呃。', '呃。呃。', '甲、乙、丙。真的？！', '话说回来，标点……别动。',
     '这个，呃，这个字怎么写？', '这里写的是“呃。”', '保留，，符号。还有这个，测试一下。']) {
     assert.equal(cleanTranscript(text), text)
   }
+})
+
+test('handles the 0.6B transcript with pauses attached to a phrase, without erasing mentions or ordinary words', () => {
+  const raw = '效果还不错。呃，你帮我检查一下呃这个呃插件的设置。嗯，所有的选项先打开设置，呃再看看。'
+  const expected = '效果还不错。你帮我检查一下这个插件的设置。所有的选项先打开设置，再看看。'
+  assert.equal(cleanTranscript(raw), expected)
+  assert.equal(cleanTranscript(expected), expected)
+  for (const text of ['这个呃逆的症状。', '呃这个字是什么意思？', '我们讨论呃这个词。', '请把呃这样的词去掉。',
+    '他说，嗯哼。', '呃，呃。', '呃。这个词在开头。', '他写的是呃。']) assert.equal(cleanTranscript(text), text)
 })
 
 test('preserves denials, dates, conditions, emphasis, agreement and actual corrections', () => {

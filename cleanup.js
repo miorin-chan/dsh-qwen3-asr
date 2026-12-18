@@ -28,7 +28,7 @@ function removePause(match, separator, sounds, offset, sentence) {
   const after = sentence.slice(offset + match.length)
   // The sentence terminator is outside this match. Drop a dangling comma with
   // a trailing hesitation, but never empty the only utterance or a reply.
-  if (!after) return before.trim() && sounds.includes('呃') ? '' : match
+  if (!after) return before.trim() && sounds.includes('呃') && !/(?:读作|写作|是|念作)$/u.test(before) ? '' : match
   // Don't turn a standalone response into silence or erase the word being discussed.
   if (/^[呃嗯，,、\t ]+$/u.test(after) || mention.test(after)) return match
   if (sounds.includes('嗯') && reply.test(after)) return match
@@ -39,13 +39,27 @@ function removePause(match, separator, sounds, offset, sentence) {
   return comma ? comma + (comma === ',' && /\s/u.test(separator) ? ' ' : '') : ' '
 }
 
+// Qwen sometimes omits one or both commas (检查一下呃这个呃插件). Require a
+// familiar phrase on at least one side. Never treat an attached 嗯 as a pause.
+function removeAttached(match, comma, offset, sentence) {
+  const before = sentence.slice(0, offset)
+  const after = sentence.slice(offset + match.length)
+  if (mention.test(after) || after.startsWith('逆') || /(?:写作|读作|念作|这个字是)$/u.test(before)) return match
+  if (insidePhrase(before, after)) return ''
+  if (/^(?:再看看|再试|然后|你帮我|我想|请帮我)/u.test(after) && (comma || !before)) return comma
+  if (/(?:一下|看看|试试)$/u.test(before) && /^(?:这个|那个|这些|那些)/u.test(after)) return ''
+  return match
+}
+
 export function cleanTranscript(text) {
   if (!canReviewTranscript(text)) return text
   // Some recognizers put the pause in a sentence of its own.
   const spoken = /[^呃嗯，,、\s。！？!?；;]/u.test(text)
-    ? text.replace(/(^|[。！？!?；;])(?:[ \t]*呃+。)+/gu, '$1') : text
+    ? text.replace(/(^|[。！？!?；;])(?:[ \t]*呃+。)+/gu, (match, boundary, offset) =>
+      mention.test(text.slice(offset + match.length).trimStart()) ? match : boundary) : text
   return spoken.replace(/[^。！？!?；;]+/gu, sentence => {
-    const body = sentence.replace(pause, removePause)
+    const body = /[呃嗯]/u.test(sentence) ? sentence.replace(pause, removePause)
+      .replace(/([，,、]?)呃+(?!呃)(?=\p{Script=Han})/gu, removeAttached) : sentence
     if (preserveOpening.test(body)) return body
     return body.replace(/^(\s*)(我想|我先|我觉得|我打算|帮我|请帮我|我们先|我希望)(?:[，,、 ]*\2)+(?=[\p{Script=Han}A-Za-z])/u, '$1$2')
   })
