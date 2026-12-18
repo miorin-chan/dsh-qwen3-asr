@@ -1,3 +1,5 @@
+import * as React from 'react'
+import { KnobsPanel, KnobRow, KNOBS_DANGER_CLASS, KNOBS_PREVIEW_CLASS } from '@miorin/dsh-plugin-knobs-ui'
 import { registerDraft } from './draft.js'
 import { labels } from './labels.js'
 
@@ -5,32 +7,14 @@ const ns = 'dsh-qwen3-asr'
 const bundle = '@miorin/dsh-qwen3-asr'
 const slot = 'plugins.bundle.config'
 const styles = `
-.q3-models{container-type:inline-size;min-width:0;color:var(--dsw-alias-label-primary);font-size:13.5px;line-height:20px;overflow-wrap:anywhere}
-.q3-models .q3-head,.q3-row,.q3-actions{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px 12px}
-.q3-models .q3-head{font-size:14px;font-weight:500;gap:4px 12px}
-[data-dsh-aggregate-member] .q3-models .q3-title{display:none}
-.q3-models .q3-note,.q3-models .q3-error{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);font-weight:400;font-variant-numeric:tabular-nums}
-.q3-models .q3-error,.q3-models .q3-danger{color:var(--dsw-alias-state-error-primary)}
-.q3-row{padding:12px 0;border-bottom:.5px solid var(--dsw-alias-border-l1)}
-.q3-row:last-child{border:none;padding-bottom:4px}
-.q3-model-copy{min-width:0;flex:1 1 205px}
-.q3-actions{justify-content:flex-start;gap:8px;max-width:100%}
-.q3-models button{background:transparent;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:5px 11px;cursor:pointer;color:inherit;font:inherit;font-size:13px;line-height:18px;max-width:100%}
-@media(hover:hover){.q3-models button:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2)}}
-.q3-models :focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
-.q3-models button:disabled{opacity:.45;cursor:default}
-.q3-models button.q3-flat{border-color:transparent;padding:5px 6px;font-size:12px;color:var(--dsw-alias-label-secondary)}
-.q3-models button.q3-primary,.q3-models .q3-active{color:var(--dsw-alias-brand-primary)}
-.q3-models .q3-active{font-size:12px;margin-inline-start:8px}
-.q3-models button.q3-danger{color:var(--dsw-alias-state-error-primary)}
-.q3-models progress{display:block;max-width:100%;width:240px;height:6px;margin-top:6px;accent-color:var(--dsw-alias-brand-primary)}
-.q3-models .q3-switch{appearance:none;cursor:pointer;width:34px;height:20px;border-radius:12px;margin:0;background:var(--dsw-alias-state-idle-primary);padding:3px}
-.q3-models .q3-switch:checked{background:var(--dsw-alias-brand-primary)}
-.q3-models .q3-switch::after{content:'';display:block;width:14px;height:14px;border-radius:50%;background:var(--dsw-alias-bg-base)}
-.q3-models .q3-switch:checked::after{margin-inline-start:14px}
-.q3-models .q3-switch:disabled{opacity:.45;cursor:default}
-.q3-models label{cursor:pointer}
-@container(max-width:440px){.q3-models .q3-row:not(label){align-items:flex-start;flex-direction:column;gap:6px}.q3-row:not(label) .q3-model-copy{flex-basis:auto}.q3-row .q3-actions:empty{display:none}}
+.q3-models .knobs-head,.q3-models .knobs-control{flex-wrap:wrap}
+[data-dsh-aggregate-member] .q3-models .knobs-heading{display:none}
+.q3-models .q3-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.q3-models .q3-tool{width:28px;padding:0}
+.q3-models progress{display:block;max-width:100%;width:240px;height:6px;margin-top:4px;accent-color:var(--dsw-alias-state-business-primary)}
+.q3-remove-modal[role=dialog]{max-height:100%}
+.q3-remove-modal .q3-remove-content{min-height:0;overflow:auto;overflow-wrap:anywhere}
+.q3-remove-modal .q3-confirm{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 90%,var(--dsw-alias-label-primary))}
 `
 
 function size(n) {
@@ -39,18 +23,22 @@ function size(n) {
   return n ? `${Math.ceil(n / 1000)} KB` : '0 MB'
 }
 
-function panel(React) {
-  const { createElement: h, useState, useEffect, useRef } = React
+function panel(ui) {
+  const { createElement: h, useState, useEffect, useRef, useId } = React
+  const { Button, Modal, StateDot, Switch, Tag, Tooltip, IconRefreshOutlineRegular, IconDownloadOutlineRegular, IconTrashOutlineRegular } = ui
   function Models({ t }) {
     const [list, setList] = useState()
     const [failed, setFailed] = useState()
     const [pending, setPending] = useState()
     const [confirm, setConfirm] = useState()
     const current = useRef()
+    const detailId = useId()
     const refresh = async body => {
-      current.current?.abort()
+      // A scheduled progress read may race a click. Never interrupt a mutation.
+      if (current.current?.writing) return
+      current.current?.controller.abort()
       const controller = new AbortController()
-      current.current = controller
+      current.current = { controller, writing: !!body }
       setFailed(undefined)
       if (body) {
         setConfirm(undefined)
@@ -66,17 +54,21 @@ function panel(React) {
         if (response.ok && Array.isArray(data.models)) setList(data)
         else {
           if (data.catalog) setList(data.catalog)
-          setFailed(['busy', 'protected', 'changed'].includes(data.error) ? data.error : data.error === 'prepare' ? 'unprepared' : 'failed')
+          const reason = ['busy', 'protected', 'changed'].includes(data.error) ? data.error : data.error === 'prepare' ? 'unprepared' : 'failed'
+          setFailed({ action: body?.action, reason })
         }
       } catch {
-        if (!controller.signal.aborted) setFailed(body ? 'failed' : 'unavailable')
+        if (!controller.signal.aborted) setFailed({ action: body?.action, reason: body ? 'failed' : 'unavailable' })
       } finally {
-        if (!controller.signal.aborted) setPending(undefined)
+        if (!controller.signal.aborted) {
+          current.current = undefined
+          setPending(undefined)
+        }
       }
     }
     useEffect(() => {
       void refresh()
-      return () => current.current?.abort()
+      return () => current.current?.controller.abort()
     }, [])
     useEffect(() => {
       if (!list || pending || failed) return
@@ -86,16 +78,18 @@ function panel(React) {
       return () => clearTimeout(timer)
     }, [list, pending, failed])
     const busy = !!pending || !!list?.busy
-    const button = (key, onClick, kind = '', disabled = busy, options) => h('button', {
-      type: 'button', className: kind && `q3-${kind}`, disabled, onClick, ...options,
+    const button = (key, onClick, options) => h(Button, {
+      variant: 'outline', size: 'sm', disabled: busy, onClick, ...options,
     }, t(key))
+    const tool = (key, Icon, onClick, options) => h(Tooltip, { label: t(key), side: 'top', portal: true },
+      h(Button, { variant: 'ghost', size: 'sm', className: 'q3-tool', 'aria-label': t(key),
+        disabled: busy, onClick, icon: h(Icon, { size: 16, 'aria-hidden': true }), ...options }))
+    const saveCleanup = enabled => void refresh({ action: 'cleanup', enabled })
     function row(item) {
       const { id, phase, active, complete, installed, bytes } = item
       const action = name => () => void refresh({ action: name, id })
       const usable = complete && ['standby', 'ready', 'waking'].includes(phase)
       const checking = ['checking', 'waking', 'loading', 'cancelling', 'removing'].includes(phase) || item.preparing || pending?.id === id
-      const asking = confirm?.id === id && confirm.installed === installed && item.removable
-      const cancelRemoval = () => setConfirm(undefined)
       const cancelling = phase === 'cancelling' || pending?.action === 'cancel' && pending.id === id
       const hint = ({ 'qwen3-asr-0.6b-8bit': 'recommended', 'qwen3-asr-0.6b-4bit': 'light', 'qwen3-asr-formal-0.6b': 'formal' })[id]
       const title = item.name.replace(' (MLX, ', ' · ').replace(', experimental', '').replace(')', '')
@@ -109,59 +103,74 @@ function panel(React) {
         : usable ? t(phase === 'ready' ? 'ready' : 'standby') : complete ? t('unprepared')
         : installed ? t('partial', { size: size(installed) }) : t('missing')
       const details = [size(bytes), status, item.external && t('external'), hint && t(hint)].filter(Boolean)
-      return h('div', { className: 'q3-row', key: id, role: 'group', 'aria-label': title, 'data-qwen-model': id },
-        h('div', { className: 'q3-model-copy' },
-          h('div', null, title, active && h('span', { className: 'q3-active' }, t(list.using && usable ? 'using' : 'active'))),
-          h('div', { className: 'q3-note' }, details.join(' · ')),
-          checking && h('progress', { 'aria-label': status, value: progress, max: 1 }),
-          phase === 'failed' && item.message && h('div', { className: 'q3-error' }, item.message),
-          asking && h('div', { role: 'alert', className: 'q3-error' }, t('question', { name: title, size: size(installed) }))),
-        h('div', { className: 'q3-actions', onKeyDown: event => {
-          if (asking && event.key === 'Escape') {
-            event.stopPropagation()
-            cancelRemoval()
-          }
-        } }, asking
-          ? h(React.Fragment, null, button('cancel', cancelRemoval, '', false, { autoFocus: true }),
-              button('confirm', () => void refresh({ action: 'remove', id, confirmBytes: confirm.installed }), 'danger'))
-          : item.preparing ? button(phase === 'downloading' ? 'stop' : 'cancel', action('cancel'), '', !!pending || cancelling)
-          : h(React.Fragment, null,
-              item.removable && button('remove', () => setConfirm(item), 'flat'),
-              !usable ? button(complete ? 'prepare' : 'download', action('prepare'), '', busy || checking)
-                : !active ? button(list.using ? 'select' : 'choose', action('select'), 'primary')
-                : !list.using ? button('use', action('use'), 'primary') : null)))
+      const state = checking ? 'ongoing' : phase === 'failed' ? 'error' : usable ? 'done' : installed ? 'warning' : 'idle'
+      const indicator = h(React.Fragment, null, h(StateDot, { state }), active && h(Tag, {
+        tone: list.using && usable ? 'success' : 'info',
+      }, t(list.using && usable ? 'using' : 'active')))
+      const main = item.preparing
+        ? button(phase === 'downloading' ? 'stop' : 'cancel', action('cancel'), { disabled: !!pending || cancelling })
+        : !usable ? button(complete ? 'prepare' : 'download', action('prepare'), {
+            disabled: busy || checking, icon: !complete ? h(IconDownloadOutlineRegular, { size: 16, 'aria-hidden': true }) : undefined,
+          })
+        : !active ? button(list.using ? 'select' : 'choose', action('select'))
+        : !list.using ? button('use', action('use'), { variant: 'primary' }) : null
+      const remove = !checking && item.removable && tool('remove', IconTrashOutlineRegular,
+        () => setConfirm({ id, installed, title }), { variant: 'outline', className: `q3-tool ${KNOBS_DANGER_CLASS}`, 'aria-label': `${t('remove')} ${title}` })
+      return h(KnobRow, {
+        key: id, role: 'group', 'aria-label': title, 'data-qwen-model': id,
+        title, indicator, description: details.join(' · '),
+        extraCopy: checking && h('progress', { 'aria-label': status, value: progress, max: 1 }),
+        feedback: phase === 'failed' && item.message ? { tone: 'alert', text: item.message } : undefined,
+        control: main || remove ? h(React.Fragment, null, remove, main) : undefined,
+      })
     }
-    return h('section', { className: 'q3-models', 'aria-label': t('title') },
-      h('style', null, styles),
-      h('div', { className: 'q3-head' }, h('span', { className: 'q3-title' }, t('title')),
-        h('div', { className: 'q3-actions q3-note' },
-          list && t('stored', { size: size(list.models.reduce((sum, model) => sum + model.installed, 0)) }),
-          button('refresh', () => { setConfirm(undefined); void refresh() }, 'flat', !!pending))),
-      h('div', { className: 'q3-note' }, t('tip')),
-      list && !list.using && h('div', { className: 'q3-note', role: 'status' }, t('other')),
-      failed && h('div', { className: 'q3-error', role: 'alert' }, t(failed)),
+    const close = () => setConfirm(undefined)
+    const removable = confirm && list.models.some(m => m.id === confirm.id && m.installed === confirm.installed && m.removable)
+    const cleanupFailed = failed?.action === 'cleanup'
+    const summary = h('div', { className: `q3-summary ${KNOBS_PREVIEW_CLASS}` },
+      list && t('stored', { size: size(list.models.reduce((sum, model) => sum + model.installed, 0)) }),
+      tool('refresh', IconRefreshOutlineRegular, () => void refresh(), { disabled: !!pending }))
+    return h(KnobsPanel, { scope: ns, className: 'q3-models', role: 'region', 'aria-label': t('title'),
+      heading: t('title'), headingAction: summary, keepHeadingInAggregate: true, styles },
+      h('p', { className: KNOBS_PREVIEW_CLASS }, t('tip')),
+      list && !list.using && h('p', { className: KNOBS_PREVIEW_CLASS, role: 'status' }, t('other')),
+      failed && !cleanupFailed && h('p', { className: KNOBS_PREVIEW_CLASS, role: 'alert' }, t(failed.reason)),
       !list && !failed && h('progress', { 'aria-label': t('loading') }),
-      list && list.models.map(row),
-      list?.using && list.models.some(m => m.active && m.complete && !m.external) && h('div', { className: 'q3-note' }, t('switchFirst')),
-      list && h('label', { className: 'q3-row' },
-        h('div', { className: 'q3-model-copy' }, t('cleanup'), h('div', { className: 'q3-note' }, t('detail'))),
-        h('input', { type: 'checkbox', role: 'switch', className: 'q3-switch', checked: list.cleanup, disabled: busy,
-          onChange: e => void refresh({ action: 'cleanup', enabled: e.target.checked }) })))
+      list?.models.map(row),
+      list?.using && list.models.some(m => m.active && m.complete && !m.external) && h('p', { className: KNOBS_PREVIEW_CLASS }, t('switchFirst')),
+      list && h(KnobRow, {
+        title: t('cleanup'), description: t('detail'), descriptionId: detailId,
+        onTitleClick: busy ? undefined : () => saveCleanup(!list.cleanup),
+        feedback: cleanupFailed ? { tone: 'alert', text: t(failed.reason) } : undefined,
+        control: h(Switch, { label: t('cleanup'), describedBy: detailId, checked: list.cleanup, disabled: busy, onChange: saveCleanup }),
+      }),
+      confirm && h(Modal, {
+        open: true, tone: 'warning', title: t('confirm'), closeLabel: t('cancel'), onClose: close,
+        className: 'q3-remove-modal', contentClassName: 'q3-remove-content',
+        description: removable ? t('question', { name: confirm.title, size: size(confirm.installed) }) : t('changed'),
+        footer: h(React.Fragment, null,
+          h(Button, { variant: 'outline', 'data-modal-autofocus': true, onClick: close }, t('cancel')),
+          h(Button, { variant: 'primary', className: 'q3-confirm', disabled: busy || !removable,
+            onClick: () => void refresh({ action: 'remove', id: confirm.id, confirmBytes: confirm.installed }) }, t('remove'))),
+      }))
   }
   return props => props.view === 'page' ? h(Models, props) : null
 }
 
-window.__ModuleLoader__.load({
-  id: bundle,
-  factory(require) {
-    const React = require('react')
-    return {
-      inject: ['slots', 'locale'],
-      apply(ctx) {
-        ctx.effect(() => ctx.locale.register(ns, labels))
-        ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: bundle, locale: ns }, panel(React)))
-        registerDraft(ctx, React)
-      },
-    }
-  },
-})
+function registerQwenControls(ctx) {
+  ctx.effect(() => ctx.locale.register(ns, labels))
+  // Resolve from the Web shell at activation. If a future host removes the
+  // module, keep voice input available and report the problem on the page.
+  let ui
+  try { ui = require('@deepseek-ai/dsh-client-ui-primitives') } catch { /* unavailable on this host */ }
+  const components = ['Button', 'Switch', 'Checkbox', 'Modal', 'Tag', 'StateDot', 'Tooltip',
+    'IconDownloadOutlineRegular', 'IconRefreshOutlineRegular', 'IconTrashOutlineRegular', 'IconEditOutlineRegular']
+  const view = components.every(name => ui?.[name]) ? panel(ui) : undefined
+  ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: bundle, locale: ns },
+    view ?? (props => props.view === 'page' ? React.createElement('p', { role: 'alert' }, props.t('incompatible')) : null)))
+  if (view) registerDraft(ctx, React, ui)
+}
+
+export function apply(ctx) {
+  ctx.inject(['slots', 'locale'], registerQwenControls)
+}

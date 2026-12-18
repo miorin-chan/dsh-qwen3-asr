@@ -8,11 +8,40 @@ importers:
 
   .:
     devDependencies:
+      '@deepseek-ai/dsh-client-ui-primitives':
+        specifier: 0.3.0-rc.4
+        version: 0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)
+      '@miorin/dsh-plugin-knobs-ui':
+        specifier: 0.1.1
+        version: 0.1.1(react@19.3.1)
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
 
 packages:
+
+  '@deepseek-ai/cordis@4.2.1':
+    resolution: {integrity: sha512-Rjk4v00CUpqyKhH9jdvK+Y8nPLQs249EiCz363d+rApBuGsPGTreV6zP3UAsS+7D2MAmwhT4S6kk20S2Pv8Irw==}
+    hasBin: true
+    peerDependencies:
+      '@deepseek-ai/cordis-plugin-include': ~1.2.1
+      '@deepseek-ai/cordis-plugin-loader': ~1.2.1
+    peerDependenciesMeta:
+      '@deepseek-ai/cordis-plugin-include':
+        optional: true
+      '@deepseek-ai/cordis-plugin-loader':
+        optional: true
+
+  '@deepseek-ai/cosmokit@1.10.1':
+    resolution: {integrity: sha512-Bt+qKeTm3T+07KAgycJ4CovtSOBeb3XVxqDGa6tKj/UR7qaw2qFeXvGEzdfziQ2pBNSEO21myoREMI6Yy4XyxA==}
+
+  '@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.4':
+    resolution: {integrity: sha512-IcHD9a4u5rx8n3+EnO9XBoQh5kUXsojIbAu460AFESArsSgnkQwG1mwtNGrU7YLycZ+MjuPjG/SN/TRHuz6h6A==}
+    peerDependencies:
+      '@deepseek-ai/cordis': ~4.2.1
 
   '@esbuild/aix-ppc64@0.28.2':
     resolution: {integrity: sha512-XExcO+dvLKvVtNTibSTBej1NCAbaGhWn9Ww1ZPx80qsahhPFe/8jgWP0IchNe0F3HwkU7n8ejhH8bjonqht8mQ==}
@@ -170,12 +199,36 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@miorin/dsh-plugin-knobs-ui@0.1.1':
+    resolution: {integrity: sha512-Qt44C0qOtBZEef1gZFerf6ea1VtnUEudSwf8Izxt6G3Kld8mLteFojWUJ2T0keA9I3CO6r71LijmW90yG/aJDg==}
+    engines: {node: ^22.18.0 || >=24.11.0}
+    peerDependencies:
+      react: ^18.3.0 || ^19.0.0
+
+  '@standard-schema/spec@1.1.0':
+    resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
+
   esbuild@0.28.2:
     resolution: {integrity: sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==}
     engines: {node: '>=18'}
     hasBin: true
 
+  react@19.3.1:
+    resolution: {integrity: sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==}
+    engines: {node: '>=0.10.0'}
+
 snapshots:
+
+  '@deepseek-ai/cordis@4.2.1':
+    dependencies:
+      '@deepseek-ai/cosmokit': 1.10.1
+      '@standard-schema/spec': 1.1.0
+
+  '@deepseek-ai/cosmokit@1.10.1': {}
+
+  '@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.4(@deepseek-ai/cordis@4.2.1)':
+    dependencies:
+      '@deepseek-ai/cordis': 4.2.1
 
   '@esbuild/aix-ppc64@0.28.2':
     optional: true
@@ -255,6 +308,12 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
+  '@miorin/dsh-plugin-knobs-ui@0.1.1(react@19.3.1)':
+    dependencies:
+      react: 19.3.1
+
+  '@standard-schema/spec@1.1.0': {}
+
   esbuild@0.28.2:
     optionalDependencies:
       '@esbuild/aix-ppc64': 0.28.2
@@ -283,3 +342,5 @@ snapshots:
       '@esbuild/win32-arm64': 0.28.2
       '@esbuild/win32-ia32': 0.28.2
       '@esbuild/win32-x64': 0.28.2
+
+  react@19.3.1: {}

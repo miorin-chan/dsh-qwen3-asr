@@ -41,13 +41,22 @@ function repairOpening(text) {
 export function draftSuggestions(text, topic = '') {
   if (!canReviewTranscript(text)) return []
   const choices = []
-  if (cleanTranscript(text) !== text) choices.push('cleanup')
-  if (repairOpening(text) !== text) choices.push('repair')
+  const clean = cleanTranscript(text)
+  if (clean !== text) choices.push('cleanup')
+  if (repairOpening(clean) !== clean || repairOpening(text) !== text) choices.push('repair')
   if (text.includes('绘画') && text.indexOf('绘画') === text.lastIndexOf('绘画') && !artTerms.test(text) && topic !== 'art') {
     if (sessionTerms.test(text)) choices.push('session')
     else if (topic === 'chat' && /标题|列表|置顶|归档|重命名|恢复|关闭|删除|新建|上一段|上一次/u.test(text)) choices.push('recent')
   }
   return choices
+}
+
+// A pause can obscure the opening correction. Withdrawing cleanup must also
+// withdraw any correction that only became available after removing the pause.
+export function toggleSuggestion(draft, included, choice, checked) {
+  if (checked) return [...included, choice]
+  const dropRepair = choice === 'cleanup' && repairOpening(draft) === draft
+  return included.filter(item => item !== choice && !(dropRepair && item === 'repair'))
 }
 
 export function reviseDraft(text, choices) {
@@ -66,53 +75,44 @@ export function replaceDraft(actions, state, result) {
 }
 
 const draftCss = `
-.q3-review-link,.q3-review button{font:inherit;cursor:pointer;color:var(--dsw-alias-label-secondary);background:none;border:0;padding:0}
-.q3-review-link{font-size:12px;line-height:20px;white-space:nowrap}
-@media(hover:hover){.q3-review-link:hover,.q3-review button:hover{color:var(--dsw-alias-brand-primary)}}
-.q3-review-link:focus-visible,.q3-review :focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
-.q3-review{box-sizing:border-box;width:min(440px,94vw);max-height:76dvh;background:var(--dsw-alias-bg-overlay);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l2);border-radius:16px;padding:20px;font-size:14px;line-height:1.5;overflow:auto;overflow-wrap:anywhere;margin:auto;white-space:normal;text-align:start}
-.q3-review::backdrop{background:color-mix(in srgb,var(--dsw-alias-label-primary) 18%,transparent)}
-.q3-review p{margin:4px 0 12px;white-space:pre-wrap;max-height:19dvh;overflow:auto}
-.q3-review small{display:block;margin-top:12px;color:var(--dsw-alias-label-secondary)}
-.q3-review label{display:flex;align-items:baseline;gap:8px;cursor:pointer;padding:4px 0;font-size:13px;color:var(--dsw-alias-label-secondary)}
-.q3-review input{accent-color:var(--dsw-alias-brand-primary)}
-.q3-review footer{margin-top:14px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
-.q3-review button{padding:6px 12px;border-radius:8px}
-.q3-review button:last-child{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-brand-primary)}
-.q3-review button:disabled{opacity:.45;cursor:default}
+.q3-review[role=dialog]{width:min(480px,100%);max-height:100%}
+.q3-review .q3-review-content{min-height:0;overflow:auto;overflow-wrap:anywhere}
+.q3-review small{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px}
+.q3-review p{margin:4px 0 0;white-space:pre-wrap;max-height:19dvh;overflow:auto;font-size:14px;line-height:22px}
+.q3-review .q3-choices{display:grid;gap:10px;margin:16px 0}
+.q3-review [role=alert]{color:var(--dsw-alias-state-error-primary)}
 `
 
-export function registerDraft(ctx, React) {
-  const { createElement: h, useEffect, useState, useRef } = React
+export function registerDraft(ctx, React, ui) {
+  const { createElement: h, useEffect, useId, useState } = React
+  const { Button, Checkbox, Modal, IconEditOutlineRegular } = ui
   const name = 'conversation.composer.dock'
-  function Preview({ review, apply, cancel, trigger, t }) {
-    const dialog = useRef(null)
+  function Preview({ review, apply, cancel, t }) {
     const [included, setIncluded] = useState(() => review.choices.filter(choice => choice !== 'repair'))
     const [failed, setFailed] = useState(false)
+    const beforeId = useId()
+    const afterId = useId()
     const result = reviseDraft(review.draft, included)
-    useEffect(() => {
-      const node = dialog.current
-      node.showModal()
-      return () => {
-        node.close()
-        trigger.current?.focus({ preventScroll: true })
-      }
-    }, [trigger])
-    return h('dialog', { className: 'q3-review', 'aria-label': t('review'), ref: dialog, onCancel: cancel },
-      h('strong', null, t('review')),
-      h('small', null, t('before')),
-      h('p', null, review.draft),
-      review.choices.map(choice => h('label', { key: choice },
-        h('input', { type: 'checkbox', checked: included.includes(choice), onChange: () => {
-          setIncluded(list => list.includes(choice) ? list.filter(item => item !== choice) : [...list, choice])
-        } }), t(choice), choice === 'session' || choice === 'recent' ? '绘画 → 会话' : null)),
-      h('small', null, t('after')),
-      h('p', { 'aria-live': 'polite' }, result),
-      failed && h('div', { role: 'alert' }, t('stale')),
-      h('footer', null,
-        h('button', { type: 'button', onClick: cancel }, t('cancel')),
-        h('button', { type: 'button', disabled: failed || result === review.draft,
-          onClick: () => { if (!apply(result)) setFailed(true) } }, t('apply'))))
+    return h(Modal, {
+      open: true, title: t('review'), closeLabel: t('cancel'), onClose: cancel,
+      className: 'q3-review', contentClassName: 'q3-review-content',
+      footer: h(React.Fragment, null,
+        h(Button, { variant: 'outline', onClick: cancel }, t('cancel')),
+        h(Button, { variant: 'primary', disabled: failed || result === review.draft,
+          onClick: () => { if (!apply(result)) setFailed(true) } }, t('apply'))),
+    },
+      h('style', null, draftCss),
+      h('small', { id: beforeId }, t('before')),
+      h('p', { tabIndex: 0, role: 'region', 'aria-labelledby': beforeId }, review.draft),
+      h('div', { className: 'q3-choices' }, review.choices.map((choice, index) => h(Checkbox, {
+        key: choice, modalAutofocus: index === 0, checked: included.includes(choice),
+        disabled: choice === 'repair' && !included.includes('cleanup') && repairOpening(review.draft) === review.draft,
+        label: choice === 'session' || choice === 'recent' ? `${t(choice)} · 绘画 → 会话` : t(choice),
+        onChange: next => setIncluded(list => toggleSuggestion(review.draft, list, choice, next)),
+      }))),
+      h('small', { id: afterId }, t('after')),
+      h('p', { tabIndex: 0, role: 'region', 'aria-labelledby': afterId, 'aria-live': 'polite' }, result),
+      failed && h('div', { role: 'alert' }, t('stale')))
   }
 
   function Draft({ useInput, useChat, inputActions, t }) {
@@ -121,7 +121,6 @@ export function registerDraft(ctx, React) {
     const topic = useChat(chat => draft.includes('绘画') ? recentTopic(chat) : '')
     const [review, setReview] = useState()
     const [undo, setUndo] = useState()
-    const trigger = useRef(null)
     const eligible = state.phase === 'plain' && !state.occurrences.length && !!draft
     const restore = eligible && undo && undo.rev === draftRev && undo.after === draft
     const open = eligible && review && review.rev === draftRev && review.draft === draft && review.topic === topic
@@ -143,9 +142,9 @@ export function registerDraft(ctx, React) {
       return true
     }
     return h(React.Fragment, null,
-      h('style', null, draftCss),
-      h('button', { className: 'q3-review-link', ref: trigger, type: 'button', onClick }, t(restore ? 'undo' : 'review')),
-      open && h(Preview, { review, apply, cancel: () => setReview(undefined), trigger, t }))
+      h(Button, { size: 'sm', variant: 'ghost', onClick, 'aria-haspopup': restore ? undefined : 'dialog',
+        icon: restore ? undefined : h(IconEditOutlineRegular, { size: 14, 'aria-hidden': true }) }, t(restore ? 'undo' : 'review')),
+      open && h(Preview, { review, apply, cancel: () => setReview(undefined), t }))
   }
   ctx.effect(() => ctx.locale.register(draftNamespace, draftLabels))
   ctx.slots.inject(name, () => ctx.slots.register({ name, id: draftNamespace, order: 25, locale: draftNamespace },

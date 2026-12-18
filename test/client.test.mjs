@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { labels } from '../labels.js'
 
-test('the packaged Web module registers one lazy factory under the existing package name', async () => {
+const primitives = '@deepseek-ai/dsh-client-ui-primitives'
+const require = createRequire(import.meta.url)
+
+async function browserModule() {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url)))
   const clientPath = manifest.exports['./client']
   const registrations = []
@@ -17,7 +21,59 @@ test('the packaged Web module registers one lazy factory under the existing pack
   for (const path of ['client.js', 'models.js', 'manager.js', 'cleanup.js', 'worker.py']) {
     assert.ok(manifest.files.includes(path))
   }
-  assert.doesNotMatch(code, /node:fs|node:child_process|@deepseek-ai\//)
+  return { manifest, client: registrations[0], code }
+}
+
+test('the packaged Web module uses the shell controls and never ships a second framework', async () => {
+  const { manifest, code } = await browserModule()
+  assert.ok(manifest.dsh.client.inject.includes(primitives))
+  assert.ok(manifest.devDependencies[primitives])
+  assert.equal(manifest.dependencies, undefined)
+  const externals = new Set(Array.from(code.matchAll(/\brequire\("([^"]+)"\)/g), hit => hit[1]))
+  assert.deepEqual(externals, new Set(['react', 'react/jsx-runtime', primitives]))
+  assert.doesNotMatch(code, /node:fs|node:child_process|@deepseek-ai\/[^"\s]+\/src\/|node_modules\/(react|@deepseek-ai)\//)
+  assert.doesNotMatch(code, /\bh\("(button|dialog|input|select)"/)
+})
+
+test('only the settings fallback remains if native controls are unavailable', async () => {
+  const { manifest, client } = await browserModule()
+  // Check the pinned public declaration names without needing a DOM to load the
+  // UI package. No views are rendered as part of this registration check.
+  const types = new URL('lib/types/client/', import.meta.resolve(primitives + '/package.json'))
+  const files = await Promise.all(['index.d.ts', 'icons/index.d.ts'].map(file => readFile(new URL(file, types), 'utf8')))
+  const declared = new Set(files.flatMap(text => Array.from(text.matchAll(/export (?:declare const |\{ )(\w+)/g), hit => hit[1])))
+  const controls = Object.fromEntries([...declared].map(name => [name, name]))
+  for (const available of [controls, { ...controls, Modal: undefined }, undefined]) {
+    const seen = []
+    const plugin = client.factory(id => {
+      if (id !== primitives) return require(id)
+      if (!available) throw new Error('No UI package')
+      return available
+    })
+    const dispose = []
+    const ctx = {
+      inject: (_names, register) => register(ctx),
+      effect: start => dispose.push(start()),
+      locale: { register: () => () => {} },
+      slots: {
+        inject: (_slot, register) => dispose.push(register()),
+        register(options, view) {
+          assert.equal(typeof view, 'function')
+          seen.push(options)
+          return () => seen.splice(seen.indexOf(options), 1)
+        },
+      },
+    }
+    plugin.apply(ctx)
+    assert.equal(seen[0].name, 'plugins.bundle.config')
+    assert.equal(seen[0].key, manifest.name)
+    if (available === controls) {
+      assert.equal(seen[1]?.name, 'conversation.composer.dock')
+      assert.equal(seen.length, 2)
+    } else assert.equal(seen.length, 1)
+    while (dispose.length) dispose.pop()()
+    assert.equal(seen.length, 0)
+  }
 })
 
 test('all manager locales translate the same actions, status messages and named placeholders', async () => {

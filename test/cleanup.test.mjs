@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { cleanTranscript } from '../cleanup.js'
-import { draftSuggestions, recentTopic, registerDraft, replaceDraft, reviseDraft } from '../draft.js'
+import { draftSuggestions, recentTopic, registerDraft, replaceDraft, reviseDraft, toggleSuggestion } from '../draft.js'
 
 const topic = (...prompts) => recentTopic({ navigation: { items: () => prompts.map(prompt => ({ prompt })) } })
 const preview = (text, context) => reviseDraft(text, draftSuggestions(text, context))
@@ -78,6 +78,24 @@ test('confirmation preserves the final date or denial plus the complete remainin
   }
 })
 
+test('removing a pause can reveal a correction in the same preview, with its own opt-in', () => {
+  for (const [draft, expected] of [
+    ['呃，先提交，不对，先别提交，等我确认。', '先别提交，等我确认。'],
+    ['周三，呃，不对，周四。', '周四。'],
+  ]) {
+    const choices = draftSuggestions(draft)
+    assert.deepEqual(choices, ['cleanup', 'repair'])
+    assert.equal(reviseDraft(draft, ['cleanup']), cleanTranscript(draft))
+    assert.equal(reviseDraft(draft, ['repair']), draft)
+    assert.equal(reviseDraft(draft, choices), expected)
+    const unchecked = toggleSuggestion(draft, choices, 'cleanup', false)
+    assert.deepEqual(unchecked, [])
+    assert.deepEqual(toggleSuggestion(draft, unchecked, 'cleanup', true), ['cleanup'])
+  }
+  const plain = '先删除，不对，别删除，呃，等我确认。'
+  assert.deepEqual(toggleSuggestion(plain, draftSuggestions(plain), 'cleanup', false), ['repair'])
+})
+
 test('current draft and three recent loaded user prompts are distinct sources of context', () => {
   const original = '把上一段绘画的标题改短一点。'
   assert.equal(recentTopic({}), '')
@@ -134,7 +152,7 @@ test('registration is scoped to the composer dock, releases translations and nev
     },
   }
   for (let i = 0; i < 2; i++) {
-    registerDraft(ctx, {})
+    registerDraft(ctx, {}, {})
     const locale = registrations.get('conversation.composer.dock').locale
     const labels = registrations.get(locale)
     assert.equal(Object.keys(labels).length, 8)
