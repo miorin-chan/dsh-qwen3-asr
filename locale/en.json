@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Voice input (Qwen3-ASR)",
-    "description": "Manage local speech models and review Chinese dictation in the draft.",
+    "description": "Download and switch speech models to transcribe recordings locally on an Apple Silicon Mac.",
     "detail": "docs/DETAIL.en.md"
   }
 }

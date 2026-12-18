@@ -18,10 +18,11 @@ async function browserModule() {
   assert.equal(registrations.length, 1)
   assert.equal(registrations[0].id, manifest.name)
   assert.equal(typeof registrations[0].factory, 'function')
-  for (const path of ['client.js', 'models.js', 'manager.js', 'cleanup.js', 'worker.py', 'glossary.js',
-    'glossary-host.js', 'glossary-source.js', 'case-police.json', 'lobe-names.json', 'licenses']) {
+  for (const path of ['client.js', 'models.js', 'manager.js', 'worker.py', 'licenses']) {
     assert.ok(manifest.files.includes(path))
   }
+  assert.doesNotMatch(manifest.files.join(' '), /glossary|cleanup|case-police|lobe-names|wanxiang|asr-polish/)
+  assert.doesNotMatch(code, /conversation\.composer|glossary|dictation-review|cleanup/)
   return { manifest, client: registrations[0], code }
 }
 
@@ -36,7 +37,7 @@ test('the packaged Web module uses the shell controls and never ships a second f
   assert.doesNotMatch(code, /\bh\("(button|dialog|input|select)"/)
 })
 
-test('draft review registers independently of model controls and needs no provider service', async () => {
+test('the only slot is the model panel, including when shell controls are missing', async () => {
   const { manifest, client } = await browserModule()
   // Check the pinned public declaration names without needing a DOM to load the
   // UI package. No views are rendered as part of this registration check.
@@ -44,9 +45,8 @@ test('draft review registers independently of model controls and needs no provid
   const files = await Promise.all(['index.d.ts', 'icons/index.d.ts'].map(file => readFile(new URL(file, types), 'utf8')))
   const declared = new Set(files.flatMap(text => Array.from(text.matchAll(/export (?:declare const |\{ )(\w+)/g), hit => hit[1])))
   const controls = Object.fromEntries([...declared].map(name => [name, name]))
-  for (const name of ['Button', 'Input', 'Menu', 'IconChevronDownOutlineRegular', 'Checkbox', 'Modal']) assert.ok(controls[name], name)
-  for (const [available, review] of [[controls, true], [{ ...controls, Switch: undefined }, true],
-    [{ ...controls, Checkbox: undefined }, false], [{ ...controls, Modal: undefined }, false], [undefined, false]]) {
+  for (const name of ['Button', 'StateDot', 'Tag', 'IconDownloadOutlineRegular', 'Modal']) assert.ok(controls[name], name)
+  for (const available of [controls, { ...controls, Modal: undefined }, undefined]) {
     const seen = []
     const plugin = client.factory(id => {
       if (id !== primitives) return require(id)
@@ -73,10 +73,7 @@ test('draft review registers independently of model controls and needs no provid
     plugin.apply(ctx)
     assert.equal(seen[0].name, 'plugins.bundle.config')
     assert.equal(seen[0].key, manifest.name)
-    if (review) {
-      assert.equal(seen[1]?.name, 'conversation.composer.dock')
-      assert.equal(seen.length, 2)
-    } else assert.equal(seen.length, 1)
+    assert.equal(seen.length, 1)
     while (dispose.length) dispose.pop()()
     assert.equal(seen.length, 0)
   }

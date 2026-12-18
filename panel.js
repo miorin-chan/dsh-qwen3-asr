@@ -1,7 +1,5 @@
 import * as React from 'react'
 import { KnobsPanel, KnobRow, KNOBS_DANGER_CLASS, KNOBS_PREVIEW_CLASS } from '@miorin/dsh-plugin-knobs-ui'
-import { registerDraft } from './draft.js'
-import { createGlossaryPanel } from './glossary-panel.js'
 import { labels } from './labels.js'
 
 const ns = 'dsh-qwen3-asr'
@@ -25,16 +23,14 @@ function size(n) {
 }
 
 function panel(ui) {
-  const Glossary = ui.Input && ui.Menu && ui.IconChevronDownOutlineRegular ? createGlossaryPanel(ui) : undefined
-  const { createElement: h, useState, useEffect, useRef, useId } = React
-  const { Button, Modal, StateDot, Switch, Tag, Tooltip, IconRefreshOutlineRegular, IconDownloadOutlineRegular, IconTrashOutlineRegular } = ui
+  const { createElement: h, useState, useEffect, useRef } = React
+  const { Button, Modal, StateDot, Tag, Tooltip, IconRefreshOutlineRegular, IconDownloadOutlineRegular, IconTrashOutlineRegular } = ui
   function Models({ t }) {
     const [list, setList] = useState()
     const [failed, setFailed] = useState()
     const [pending, setPending] = useState()
     const [confirm, setConfirm] = useState()
     const current = useRef()
-    const detailId = useId()
     const refresh = async body => {
       // A scheduled progress read may race a click. Never interrupt a mutation.
       if (current.current?.writing) return
@@ -57,10 +53,10 @@ function panel(ui) {
         else {
           if (data.catalog) setList(data.catalog)
           const reason = ['busy', 'protected', 'changed'].includes(data.error) ? data.error : data.error === 'prepare' ? 'unprepared' : 'failed'
-          setFailed({ action: body?.action, reason })
+          setFailed(reason)
         }
       } catch {
-        if (!controller.signal.aborted) setFailed({ action: body?.action, reason: body ? 'failed' : 'unavailable' })
+        if (!controller.signal.aborted) setFailed(body ? 'failed' : 'unavailable')
       } finally {
         if (!controller.signal.aborted) {
           current.current = undefined
@@ -86,7 +82,6 @@ function panel(ui) {
     const tool = (key, Icon, onClick, options) => h(Tooltip, { label: t(key), side: 'top', portal: true },
       h(Button, { variant: 'ghost', size: 'sm', className: 'q3-tool', 'aria-label': t(key),
         disabled: busy, onClick, icon: h(Icon, { size: 16, 'aria-hidden': true }), ...options }))
-    const saveCleanup = enabled => void refresh({ action: 'cleanup', enabled })
     function row(item) {
       const { id, phase, active, complete, installed, bytes } = item
       const action = name => () => void refresh({ action: name, id })
@@ -128,7 +123,6 @@ function panel(ui) {
     }
     const close = () => setConfirm(undefined)
     const removable = confirm && list.models.some(m => m.id === confirm.id && m.installed === confirm.installed && m.removable)
-    const cleanupFailed = failed?.action === 'cleanup'
     const summary = h('div', { className: `q3-summary ${KNOBS_PREVIEW_CLASS}` },
       list && t('stored', { size: size(list.models.reduce((sum, model) => sum + model.installed, 0)) }),
       tool('refresh', IconRefreshOutlineRegular, () => void refresh(), { disabled: !!pending }))
@@ -136,17 +130,10 @@ function panel(ui) {
       heading: t('title'), headingAction: summary, keepHeadingInAggregate: true, styles },
       h('p', { className: KNOBS_PREVIEW_CLASS }, t('tip')),
       list && !list.using && h('p', { className: KNOBS_PREVIEW_CLASS, role: 'status' }, t('other')),
-      failed && !cleanupFailed && h('p', { className: KNOBS_PREVIEW_CLASS, role: 'alert' }, t(failed.reason)),
+      failed && h('p', { className: KNOBS_PREVIEW_CLASS, role: 'alert' }, t(failed)),
       !list && !failed && h('progress', { 'aria-label': t('loading') }),
       list?.models.map(row),
       list?.using && list.models.some(m => m.active && m.complete && !m.external) && h('p', { className: KNOBS_PREVIEW_CLASS }, t('switchFirst')),
-      list && h(KnobRow, {
-        title: t('cleanup'), description: t('detail'), descriptionId: detailId,
-        onTitleClick: busy ? undefined : () => saveCleanup(!list.cleanup),
-        feedback: cleanupFailed ? { tone: 'alert', text: t(failed.reason) } : undefined,
-        control: h(Switch, { label: t('cleanup'), describedBy: detailId, checked: list.cleanup, disabled: busy, onChange: saveCleanup }),
-      }),
-      Glossary ? h(Glossary, { t }) : h('p', { role: 'alert' }, t('incompatible')),
       confirm && h(Modal, {
         open: true, tone: 'warning', title: t('confirm'), closeLabel: t('cancel'), onClose: close,
         className: 'q3-remove-modal', contentClassName: 'q3-remove-content',
@@ -168,17 +155,10 @@ export function apply(ctx) {
   const available = names => names.every(name => ui?.[name])
   ctx.inject(['slots', 'locale'], function registerModelSettings(ctx) {
     ctx.effect(() => ctx.locale.register(ns, labels))
-    const components = ['Button', 'Switch', 'Modal', 'Tag', 'StateDot', 'Tooltip',
+    const components = ['Button', 'Modal', 'Tag', 'StateDot', 'Tooltip',
       'IconDownloadOutlineRegular', 'IconRefreshOutlineRegular', 'IconTrashOutlineRegular']
     const view = available(components) ? panel(ui) : undefined
     ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: bundle, locale: ns },
       view ?? (props => props.view === 'page' ? React.createElement('p', { role: 'alert' }, props.t('incompatible')) : null)))
   })
-  // A draft may come from another recognizer. It needs neither model controls
-  // nor access to the Qwen management route.
-  if (available(['Button', 'Checkbox', 'Modal', 'IconEditOutlineRegular'])) {
-    ctx.inject(['slots', 'locale'], function registerDictationReview(ctx) {
-      registerDraft(ctx, React, ui)
-    })
-  }
 }

@@ -18,6 +18,7 @@ export async function mount(config = {}, records = new Map()) {
   }
   const ctx = {
     speechToText,
+    bail() {},
     sandboxPolicy: { resolve: () => ({ mode: 'workspace-write' }) },
     effect(init) { effects.push(init()) },
     inject(names, init) { if (names.every(name => name in ctx)) init(ctx) },

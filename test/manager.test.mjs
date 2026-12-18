@@ -44,17 +44,17 @@ test('the owner route and agent share a catalog, validate inputs and reserve del
   assert.equal(initial.models.length, MODELS.length)
   assert.deepEqual(initial.models.filter(m => m.active).map(m => m.id), [small.id])
   assert.equal(initial.using, false)
-  assert.equal(initial.cleanup, false)
+  assert.ok(!('cleanup' in initial))
   assert.deepEqual(await invoke({ action: 'list' }), initial)
   assert.equal((await route.fetch(new Request('http://localhost' + route.path, { method: 'POST', body: '{}' }))).status, 415)
-  for (const body of [{}, { action: 'select', id: '../' }, { action: 'cleanup', enabled: 'yes' }, { action: 'erase' }]) {
+  for (const body of [{}, { action: 'select', id: '../' }, { action: 'cleanup', enabled: true }, { action: 'erase' }]) {
     assert.equal((await request(body, 400)).error, 'invalid')
   }
   assert.throws(() => voice.preparation.prepare({ downloadSource: 'https://elsewhere.invalid' }), /Unknown/)
   assert.equal((await request({ action: 'select', id: tiny.id }, 409)).error, 'prepare')
-  await assert.rejects(invoke({ action: 'cleanup', enabled: true }), /plugin page/)
+  await assert.rejects(invoke({ action: 'use', id: small.id }), /plugin page/)
   ctx.sandboxPolicy.resolve = () => ({ mode: 'danger-full-access' })
-  assert.deepEqual(await invoke({ action: 'cleanup', enabled: true }), await request())
+  await assert.rejects(invoke({ action: 'cleanup', enabled: true }), /Unknown operation/)
   available(small, tiny)
   assert.equal((await invoke({ action: 'use', id: small.id })).using, true)
   assert.equal((await request({ action: 'use', id: tiny.id }, 409)).error, 'changed')
@@ -67,27 +67,58 @@ test('the owner route and agent share a catalog, validate inputs and reserve del
   assert.deepEqual([...installed], [small])
 })
 
-test('automatic cleanup is opt-in, leaves metadata and risky edits alone, and pins options per recording', async t => {
-  const { available, request, voice } = await fixture(t)
+test('an optional transform receives only recognized text, keeps timings and is pinned per request', async t => {
+  const { available, request, voice, ctx } = await fixture(t)
   available(small, formal)
   const source = { text: 'language Chinese<asr_text>呃，我想，我想查看会话。', inferenceSeconds: .12, audioSeconds: 2 }
   const transcribe = t.mock.method(voice.active.worker, 'transcribe', async () => source)
   assert.equal((await voice.transcribe(defaults, t.signal)).text, '呃，我想，我想查看会话。')
-  await request({ action: 'cleanup', enabled: true })
-  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: '我想查看会话。' })
+  const capture = t.mock.fn((...args) => `(${args[0]})`)
+  ctx.bail = name => name === 'miorin/speech/transform' ? capture : undefined
+  const pending = voice.transcribe(defaults, t.signal)
+  ctx.bail = () => undefined
+  assert.deepEqual(await pending, { ...source, text: '(呃，我想，我想查看会话。)' })
+  assert.deepEqual(capture.mock.calls.map(call => call.arguments), [['呃，我想，我想查看会话。']])
   assert.equal(transcribe.mock.calls[0].arguments[0].language, null)
-  const mixed = '效果不错。呃，已经打开了，嗯，所有选项。请把这个，呃，插件拆开，，呃，，别发送，呃。检查 D S H 的 A P I。'
-  transcribe.mock.mockImplementation(async () => ({ ...source, text: mixed }))
-  assert.equal((await voice.transcribe(defaults, t.signal)).text, '效果不错。已经打开了所有选项。请把这个插件拆开，别发送。检查 DSH 的 API。')
-  await request({ action: 'cleanup', enabled: false })
-  assert.equal((await voice.transcribe(defaults, t.signal)).text, mixed)
-  await request({ action: 'cleanup', enabled: true })
+  assert.equal((await voice.transcribe(defaults, t.signal)).text, '呃，我想，我想查看会话。')
   await request({ action: 'select', id: formal.id })
   assert.deepEqual(voice.info.languages, ['auto', 'zh'])
   const text = '先提交，不对，先别提交，等我确认。'
   const call = t.mock.method(voice.active.worker, 'transcribe', async () => ({ text }))
   assert.equal((await voice.transcribe(defaults, t.signal)).text, text)
   assert.equal(call.mock.calls[0].arguments[0].language, 'zh')
+})
+
+test('absent, failed and invalid text transforms never lose a recording or swallow cancellation', async t => {
+  const { available, ctx, voice } = await fixture(t)
+  available(small)
+  const source = { text: '呃，我想，我想检查 D S H。', inferenceSeconds: .12, audioSeconds: 2 }
+  t.mock.method(voice.active.worker, 'transcribe', async () => source)
+  const fail = () => { throw new Error('unavailable') }
+  for (const capture of [fail, () => fail, () => null, () => () => '  ', () => () => 42,
+    () => async () => fail(), async () => fail(), () => () => Promise.resolve('async')]) {
+    ctx.bail = capture
+    assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
+  }
+  const controller = new AbortController()
+  controller.abort()
+  ctx.bail = t.mock.fn()
+  await assert.rejects(voice.transcribe(defaults, controller.signal), { name: 'AbortError' })
+  assert.equal(ctx.bail.mock.callCount(), 0)
+})
+
+test('an existing profile retains the selected model and any unowned preference fields', async t => {
+  const { records, available, request } = await fixture(t)
+  available(tiny)
+  records.set('voice', { model: small.id, cleanup: true })
+  await request({ action: 'select', id: tiny.id })
+  assert.deepEqual(records.get('voice'), { model: tiny.id, cleanup: true })
+  const root = await mkdtemp(join(tmpdir(), 'qwen-reopen-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const reloaded = await mount({ runtimeDirectory: root }, records)
+  t.after(reloaded.dispose)
+  assert.equal(reloaded.provider.model, tiny)
+  assert.ok(!('cleanup' in await reloaded.request()))
 })
 
 test('switch waits for ongoing inference, and failed warmup leaves the previous selection usable', async t => {
@@ -101,7 +132,7 @@ test('switch waits for ongoing inference, and failed warmup leaves the previous 
   const switchModel = request({ action: 'select', id: tiny.id })
   await turn()
   assert.equal(voice.active.model, small)
-  assert.equal((await request({ action: 'cleanup', enabled: true }, 409)).error, 'busy')
+  assert.equal((await request({ action: 'select', id: other.id }, 409)).error, 'busy')
   assert.equal((await request()).models.find(m => m.active).removable, false)
   release.resolve({ text: '原模型' })
   assert.equal((await recording).text, '原模型')

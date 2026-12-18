@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Saisie vocale (Qwen3-ASR)",
-    "description": "Gérez les modèles vocaux locaux et relisez la dictée en chinois dans le brouillon."
+    "description": "Téléchargez et choisissez des modèles pour transcrire vos enregistrements en local sur un Mac avec puce Apple."
   }
 }

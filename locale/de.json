@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Spracheingabe (Qwen3-ASR)",
-    "description": "Lokale Sprachmodelle verwalten und chinesische Diktate im Entwurf prüfen."
+    "description": "Modelle für die lokale Spracherkennung auf einem Mac mit Apple Chip herunterladen und wechseln."
   }
 }

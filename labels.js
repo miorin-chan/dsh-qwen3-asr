@@ -1,5 +1,3 @@
-import { glossaryLabels } from './glossary-labels.js'
-
 export const labels = {
   zh: {
     incompatible: '当前 DSH 未提供所需的界面组件。请更新 DSH 后重新打开插件页。',
@@ -11,7 +9,6 @@ export const labels = {
     removing: '正在核验并删除', cancelled: '已取消', preparing: '正在准备', loading: '正在加载', failed: '操作失败，请重试',
     download: '下载', prepare: '准备', select: '切换', use: '用于语音输入', stop: '停止下载', cancel: '取消',
     remove: '删除', confirm: '确认删除', question: '删除 {name} 的 {size} 模型文件？以后使用需要重新下载。',
-    cleanup: '自动精简中文口述', detail: '去掉明显停顿和重复起头，连写缩写字母（D S H → DSH）。自动精简无法撤销，草稿建议可预览和撤销。',
     other: '语音输入仍使用其他引擎。选好模型后，点「用于语音输入」启用千问。', choose: '选为千问模型', cancelling: '正在取消', changed: '模型已变更，请核对当前选择。',
     unavailable: '请先启用原生「语音输入」和千问插件，再刷新。', busy: '模型正在使用或处理中，请稍后重试。',
     protected: '文件有变化或受保护，请刷新后核对。', switchFirst: '删除使用中的模型前，请先切换模型或语音引擎。',
@@ -26,7 +23,6 @@ export const labels = {
     removing: 'Verifying and removing', cancelled: 'Cancelled', preparing: 'Preparing', loading: 'Loading', failed: 'Operation failed. Try again.',
     download: 'Download', prepare: 'Prepare', select: 'Switch', use: 'Use for voice input', stop: 'Stop download', cancel: 'Cancel',
     remove: 'Delete', confirm: 'Confirm deletion', question: 'Delete {size} of files for {name}? You will need to download them again.',
-    cleanup: 'Clean up Chinese dictation automatically', detail: 'Removes fillers and repeated openings, and joins spaced initials (D S H → DSH). Only manual draft edits can be previewed and undone.',
     other: 'Voice input still uses another engine. Choose a model, then click “Use for voice input” to activate Qwen.', choose: 'Choose for Qwen', cancelling: 'Cancelling', changed: 'The selected model changed. Check the current choice.',
     unavailable: 'Enable Voice input and the Qwen plugin, then refresh.', busy: 'This model is in use or busy. Try again shortly.',
     protected: 'Files changed or are protected. Refresh before trying again.', switchFirst: 'Switch models or voice engines before deleting the model in use.',
@@ -39,7 +35,7 @@ export const labels = {
     recommended: '推奨 · 速度、精度、メモリ使用量のバランスが良好', light: '最小', formal: '試験版 · 中国語を書き言葉に変換', active: '選択中', using: '音声入力に使用中', external: '外部フォルダ',
     ready: '読み込み済み', standby: 'ダウンロード済み', partial: '{size} 取得済み', missing: '未ダウンロード', unprepared: '準備が必要', removing: '検証して削除中', cancelled: 'キャンセル済み', preparing: '準備中', loading: '読み込み中', failed: '失敗しました。もう一度お試しください。',
     download: 'ダウンロード', prepare: '準備', select: '切り替え', use: '音声入力に使用', stop: 'ダウンロードを停止', cancel: 'キャンセル', remove: '削除', confirm: '削除する', question: '{name} のファイル {size} を削除しますか？再利用には再ダウンロードが必要です。',
-    cleanup: '中国語の音声入力を自動整理', detail: 'つなぎ言葉、出だしの重複、略語の空白（D S H → DSH）を省きます。プレビューと取り消しは下書きの手動編集でのみ使えます。', unavailable: '音声入力と Qwen を有効にして更新してください。', busy: 'モデルは使用中です。後でもう一度お試しください。', protected: 'ファイルが変更または保護されています。更新してください。', switchFirst: '削除する前に別のモデルか音声エンジンに切り替えてください。',
+    unavailable: '音声入力と Qwen を有効にして更新してください。', busy: 'モデルは使用中です。後でもう一度お試しください。', protected: 'ファイルが変更または保護されています。更新してください。', switchFirst: '削除する前に別のモデルか音声エンジンに切り替えてください。',
   },
   de: {
     incompatible: 'Erforderliche Bedienelemente fehlen. Aktualisiere DSH und öffne diese Seite erneut.',
@@ -49,7 +45,7 @@ export const labels = {
     recommended: 'Empfohlen · Gute Balance aus Tempo, Genauigkeit und Speicherbedarf', light: 'Kleinste Variante', formal: 'Experimentell · Formuliert Chinesisch um', active: 'Ausgewählt', using: 'Für Spracheingabe aktiv', external: 'Externer Ordner',
     ready: 'Geladen', standby: 'Heruntergeladen', partial: '{size} geladen', missing: 'Nicht installiert', unprepared: 'Einrichtung nötig', removing: 'Prüfen und löschen', cancelled: 'Abgebrochen', preparing: 'Vorbereitung', loading: 'Lädt', failed: 'Vorgang fehlgeschlagen. Erneut versuchen.',
     download: 'Herunterladen', prepare: 'Vorbereiten', select: 'Wechseln', use: 'Für Spracheingabe nutzen', stop: 'Download stoppen', cancel: 'Abbrechen', remove: 'Löschen', confirm: 'Löschen bestätigen', question: '{size} für {name} löschen? Zur erneuten Nutzung ist ein Download nötig.',
-    cleanup: 'Chinesisches Diktat automatisch kürzen', detail: 'Entfernt Fülllaute, doppelte Satzanfänge und Leerzeichen in Abkürzungen (D S H → DSH). Nur manuelle Änderungen im Entwurf lassen sich vorab prüfen und rückgängig machen.', unavailable: 'Spracheingabe und Qwen aktivieren, dann aktualisieren.', busy: 'Modell in Verwendung. Später erneut versuchen.', protected: 'Dateien geändert oder geschützt. Bitte aktualisieren.', switchFirst: 'Vor dem Löschen Modell oder Spracherkennung wechseln.',
+    unavailable: 'Spracheingabe und Qwen aktivieren, dann aktualisieren.', busy: 'Modell in Verwendung. Später erneut versuchen.', protected: 'Dateien geändert oder geschützt. Bitte aktualisieren.', switchFirst: 'Vor dem Löschen Modell oder Spracherkennung wechseln.',
   },
   fr: {
     incompatible: 'Certains composants sont indisponibles. Mettez à jour DSH et rouvrez cette page.',
@@ -59,7 +55,7 @@ export const labels = {
     recommended: 'Conseillé · Bon équilibre entre vitesse, précision et mémoire utilisée', light: 'Le plus léger', formal: 'Expérimental · Reformule le chinois parlé', active: 'Sélectionné', using: 'Actif pour la dictée', external: 'Dossier externe',
     ready: 'Chargé', standby: 'Téléchargé', partial: '{size} téléchargés', missing: 'Non téléchargé', unprepared: 'À préparer', removing: 'Vérification et suppression', cancelled: 'Annulé', preparing: 'Préparation', loading: 'Chargement', failed: 'Échec. Réessayez.',
     download: 'Télécharger', prepare: 'Préparer', select: 'Choisir', use: 'Utiliser pour la dictée', stop: 'Arrêter', cancel: 'Annuler', remove: 'Supprimer', confirm: 'Confirmer la suppression', question: 'Supprimer les {size} de {name} ? Un nouveau téléchargement sera nécessaire.',
-    cleanup: 'Alléger la dictée chinoise', detail: 'Retire les hésitations, les débuts de phrase répétés et les espaces dans les sigles (D S H → DSH). Seules les corrections manuelles du brouillon peuvent être prévisualisées et annulées.', unavailable: 'Activez la saisie vocale et Qwen, puis actualisez.', busy: 'Modèle occupé. Réessayez plus tard.', protected: 'Fichiers modifiés ou protégés. Actualisez.', switchFirst: 'Changez de modèle ou de moteur avant la suppression.',
+    unavailable: 'Activez la saisie vocale et Qwen, puis actualisez.', busy: 'Modèle occupé. Réessayez plus tard.', protected: 'Fichiers modifiés ou protégés. Actualisez.', switchFirst: 'Changez de modèle ou de moteur avant la suppression.',
   },
   es: {
     incompatible: 'Faltan controles de la interfaz. Actualiza DSH y vuelve a abrir esta página.',
@@ -69,7 +65,7 @@ export const labels = {
     recommended: 'Recomendado · Equilibrio entre velocidad, precisión y uso de memoria', light: 'El más pequeño', formal: 'Experimental · Reformula el chino hablado', active: 'Seleccionado', using: 'En uso para el dictado', external: 'Carpeta externa',
     ready: 'Cargado', standby: 'Descargado', partial: '{size} descargados', missing: 'Sin descargar', unprepared: 'Requiere preparación', removing: 'Verificando y eliminando', cancelled: 'Cancelado', preparing: 'Preparando', loading: 'Cargando', failed: 'Error. Vuelve a intentarlo.',
     download: 'Descargar', prepare: 'Preparar', select: 'Cambiar', use: 'Usar para dictado', stop: 'Detener descarga', cancel: 'Cancelar', remove: 'Eliminar', confirm: 'Confirmar eliminación', question: '¿Eliminar {size} de {name}? Se tendrá que descargar de nuevo.',
-    cleanup: 'Limpiar el dictado en chino', detail: 'Quita muletillas, inicios repetidos y espacios en las siglas (D S H → DSH). Solo puedes previsualizar y deshacer las correcciones manuales del borrador.', unavailable: 'Activa la entrada de voz y Qwen y actualiza.', busy: 'Modelo ocupado. Inténtalo más tarde.', protected: 'Archivos protegidos o modificados. Actualiza.', switchFirst: 'Cambia de modelo o de motor antes de eliminarlo.',
+    unavailable: 'Activa la entrada de voz y Qwen y actualiza.', busy: 'Modelo ocupado. Inténtalo más tarde.', protected: 'Archivos protegidos o modificados. Actualiza.', switchFirst: 'Cambia de modelo o de motor antes de eliminarlo.',
   },
   pt: {
     incompatible: 'Faltam controles da interface. Atualize o DSH e reabra esta página.',
@@ -79,7 +75,7 @@ export const labels = {
     recommended: 'Recomendado · Equilíbrio entre velocidade, precisão e uso de memória', light: 'Menor tamanho', formal: 'Experimental · Reformula o chinês falado', active: 'Selecionado', using: 'Em uso para ditado', external: 'Pasta externa',
     ready: 'Carregado', standby: 'Baixado', partial: '{size} baixados', missing: 'Não baixado', unprepared: 'Requer preparação', removing: 'Verificando e excluindo', cancelled: 'Cancelado', preparing: 'Preparando', loading: 'Carregando', failed: 'Falha. Tente novamente.',
     download: 'Baixar', prepare: 'Preparar', select: 'Trocar', use: 'Usar para ditado', stop: 'Parar download', cancel: 'Cancelar', remove: 'Excluir', confirm: 'Confirmar exclusão', question: 'Excluir {size} de {name}? Será preciso baixar novamente.',
-    cleanup: 'Limpar ditado em chinês', detail: 'Remove hesitações, inícios repetidos e espaços nas siglas (D S H → DSH). Só é possível visualizar e desfazer as correções manuais no rascunho.', unavailable: 'Ative a entrada de voz e o Qwen e atualize.', busy: 'Modelo ocupado. Tente mais tarde.', protected: 'Arquivos alterados ou protegidos. Atualize.', switchFirst: 'Troque de modelo ou mecanismo antes de excluir.',
+    unavailable: 'Ative a entrada de voz e o Qwen e atualize.', busy: 'Modelo ocupado. Tente mais tarde.', protected: 'Arquivos alterados ou protegidos. Atualize.', switchFirst: 'Troque de modelo ou mecanismo antes de excluir.',
   },
   ru: {
     incompatible: 'Необходимые компоненты недоступны. Обновите DSH и снова откройте эту страницу.',
@@ -89,8 +85,6 @@ export const labels = {
     recommended: 'Рекомендуем · Баланс скорости, точности и расхода памяти', light: 'Самая компактная', formal: 'Эксперимент · Перефразирует китайскую речь', active: 'Выбрана', using: 'Используется для ввода', external: 'Внешняя папка',
     ready: 'В памяти', standby: 'Скачана', partial: 'Скачано {size}', missing: 'Не скачана', unprepared: 'Нужна настройка', removing: 'Проверка и удаление', cancelled: 'Отменено', preparing: 'Подготовка', loading: 'Загрузка', failed: 'Ошибка. Повторите попытку.',
     download: 'Скачать', prepare: 'Подготовить', select: 'Выбрать', use: 'Для голосового ввода', stop: 'Остановить', cancel: 'Отмена', remove: 'Удалить', confirm: 'Подтвердить удаление', question: 'Удалить {size} файлов {name}? Для повторного использования их нужно будет скачать заново.',
-    cleanup: 'Упрощать диктовку на китайском', detail: 'Убирает междометия, повторы в начале фраз и пробелы в сокращениях (D S H → DSH). Просмотреть заранее и отменить можно только ручные правки в черновике.', unavailable: 'Включите голосовой ввод и Qwen, затем обновите.', busy: 'Модель занята. Попробуйте позже.', protected: 'Файлы изменены или защищены. Обновите список.', switchFirst: 'Перед удалением смените модель или движок.',
+    unavailable: 'Включите голосовой ввод и Qwen, затем обновите.', busy: 'Модель занята. Попробуйте позже.', protected: 'Файлы изменены или защищены. Обновите список.', switchFirst: 'Перед удалением смените модель или движок.',
   },
 }
-
-for (const [lang, terms] of Object.entries(glossaryLabels)) Object.assign(labels[lang], terms)

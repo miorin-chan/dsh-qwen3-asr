@@ -2,15 +2,15 @@ import { MODELS } from './models.js'
 
 const valueSchema = {
   parse(value) {
-    if (typeof value?.model !== 'string' || typeof value.cleanup !== 'boolean') throw new Error('Invalid voice preference')
-    return { model: value.model, cleanup: value.cleanup }
+    if (typeof value?.model !== 'string') throw new Error('Invalid voice preference')
+    return value
   },
   safeParse(value) {
     try { return { success: true, data: this.parse(value) } } catch (error) { return { success: false, error } }
   },
 }
 
-// Store just the two user choices in this profile. The model inventory always
+// Persist the model choice in this profile. The model inventory always
 // comes from disk, even for a snapshot downloaded by the old single-model build.
 export async function openPreferences(ctx) {
   const domain = await ctx.storageDomain.open({
@@ -20,7 +20,7 @@ export async function openPreferences(ctx) {
   return domain.table('choices')
 }
 
-const ACTIONS = ['list', 'prepare', 'cancel', 'select', 'cleanup', 'use']
+const ACTIONS = ['list', 'prepare', 'cancel', 'select', 'use']
 const error = (code, message) => Object.assign(new Error(message), { code })
 const busy = () => error('busy', 'Wait for the current model operation to finish.')
 
@@ -34,7 +34,7 @@ export function createManager(speech, voice) {
     const files = await Promise.all(models.map(item => store.inspect(item.model).catch(() => null)))
     const using = selected()
     return {
-      using, cleanup: voice.cleanup, busy: !!runtime.installing || !!mutation,
+      using, busy: !!runtime.installing || !!mutation,
       models: models.map((item, index) => {
         const { id, name, bytes } = item.model
         const file = files[index]
@@ -55,10 +55,6 @@ export function createManager(speech, voice) {
 
   async function change(input, item) {
     const { action } = input
-    if (action === 'cleanup') {
-      if (typeof input.enabled !== 'boolean') throw error('invalid', 'Expected a cleanup preference.')
-      return voice.save(voice.active, input.enabled)
-    }
     const info = await store.inspect(item.model)
     lifetime.signal.throwIfAborted()
     if (action === 'remove') {
@@ -89,7 +85,7 @@ export function createManager(speech, voice) {
     // leaves the old model selected and able to wake on its next recording.
     await runtime.run(item, lifetime.signal)
     lifetime.signal.throwIfAborted()
-    await voice.save(item, voice.cleanup)
+    await voice.save(item)
   }
 
   async function run(input, allowRemoval = false) {
@@ -98,7 +94,7 @@ export function createManager(speech, voice) {
     if (action === 'list') return catalog()
     if (!ACTIONS.includes(action) && !(allowRemoval && action === 'remove')) throw error('invalid', 'Unknown operation.')
     const item = models.find(entry => entry.model.id === input.id)
-    if (!item && action !== 'cleanup') throw error('invalid', 'Unknown model.')
+    if (!item) throw error('invalid', 'Unknown model.')
     if (action === 'cancel') {
       if (item.preparation.downloading) await item.preparation.cancel()
     } else if (mutation || (runtime.installing && runtime.installing !== item?.preparation)) {
@@ -144,13 +140,12 @@ export function registerManager(ctx, voice) {
   ctx.inject(['tools', 'sandboxPolicy'], child => {
     child.effect(() => child.tools.register({
       name: 'qwen3_asr_models',
-      description: 'List local voice models and download progress. Full access is required to prepare, cancel, select, enable cleanup or use Qwen for voice input. Deletion requires confirmation in the plugin page.',
+      description: 'List local voice models and download progress. Full access is required to prepare, cancel, select or use Qwen for voice input. Deletion requires confirmation in the plugin page.',
       parameters: {
         type: 'object', required: ['action'], additionalProperties: false,
         properties: {
           action: { type: 'string', enum: ACTIONS },
           id: { type: 'string', enum: MODELS.map(model => model.id), description: 'Model for prepare, cancel, select or use.' },
-          enabled: { type: 'boolean', description: 'Required for cleanup.' },
         },
       },
       output: { schema: { type: 'string' }, render: (_, text) => [{ type: 'text', text }] },

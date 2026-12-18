@@ -6,8 +6,6 @@ import { fileURLToPath } from 'node:url'
 import { MlxWorker } from './mlx-worker.js'
 import { installRuntime, runtimeReady } from './mlx-runtime.js'
 import { MODELS, ModelStore } from './models.js'
-import { cleanTranscript } from './cleanup.js'
-import { registerGlossary } from './glossary-host.js'
 import { openPreferences, registerManager } from './manager.js'
 
 const LANGUAGES = ['auto', 'zh', 'en', 'yue', 'ja', 'ko']
@@ -238,14 +236,25 @@ class Recognizer {
   }
 }
 
+// The optional Cordis listener supplies a synchronous text transform at the
+// start of the request. No recording or session data crosses this boundary.
+// A faulty extension must not turn a successful transcription into an error.
+function optionalTransform(run) {
+  try {
+    const value = run()
+    if (!value?.then) return value
+    Promise.resolve(value).catch(() => {})
+  } catch { /* Ignore unavailable extensions. */ }
+}
+
 // The original identity is a saved DSH preference. Changing a snapshot must
 // neither add another voice entry nor force the caller to select a new one.
 class VoiceInput {
-  constructor(runtime, models, preferences) {
+  constructor(runtime, models, preferences, captureTransform) {
     this.runtime = runtime
     this.models = models
     this.preferences = preferences
-    this.cleanup = preferences.get('voice')?.cleanup ?? false
+    this.captureTransform = captureTransform
     const listeners = new Set()
     this.notify = () => { for (const listener of listeners) listener() }
     for (const model of models) model.preparation.subscribe(() => {
@@ -265,17 +274,21 @@ class VoiceInput {
   get active() { return this.runtime.selected }
   get info() { return this.active.info }
 
-  async save(model, cleanup) {
-    await this.preferences.put('voice', { model: model.model.id, cleanup })
+  async save(model) {
+    // Leave unowned fields of version 1 intact across model switches.
+    await this.preferences.put('voice', { ...this.preferences.get('voice'), model: model.model.id })
     this.runtime.selected = model
-    this.cleanup = cleanup
     this.notify()
   }
 
   async transcribe(input, signal) {
-    const { active, cleanup } = this
-    const result = await active.transcribe(input, signal)
-    return cleanup ? { ...result, text: cleanTranscript(result.text) } : result
+    signal.throwIfAborted()
+    const transform = optionalTransform(this.captureTransform)
+    const result = await this.active.transcribe(input, signal)
+    signal.throwIfAborted()
+    if (typeof transform !== 'function' || !result.text) return result
+    const text = optionalTransform(() => transform(result.text))
+    return typeof text === 'string' && text.trim() ? { ...result, text } : result
   }
 }
 
@@ -290,7 +303,7 @@ export async function apply(ctx, config = {}) {
   const legacy = config.modelDirectory || (await runtime.store.inspect(MODELS[0]).catch(() => undefined))?.complete
   const fallback = legacy ? MODELS[0].id : 'qwen3-asr-0.6b-8bit'
   runtime.selected = models.find(item => item.model.id === saved?.model) ?? models.find(item => item.model.id === fallback)
-  const provider = new VoiceInput(runtime, models, preferences)
+  const provider = new VoiceInput(runtime, models, preferences, () => ctx.bail('miorin/speech/transform'))
   ctx.effect(() => {
     const unregister = ctx.speechToText.register(provider)
     for (const model of models) void model.preparation.inspect()
@@ -302,5 +315,4 @@ export async function apply(ctx, config = {}) {
     }
   })
   registerManager(ctx, provider)
-  registerGlossary(ctx)
 }

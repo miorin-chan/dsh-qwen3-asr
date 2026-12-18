@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "Manage local MLX speech models and review Chinese dictation on Apple Silicon.",
+  "description": "Manage local MLX speech models and transcribe speech on Apple Silicon.",
   "license": "MIT",
   "main": "index.js",
   "icon": "./icon.svg",
@@ -25,15 +25,6 @@
     "index.js",
     "manager.js",
     "models.js",
-    "cleanup.js",
-    "glossary.js",
-    "glossary-host.js",
-    "glossary-source.js",
-    "glossary-zh.js",
-    "case-police.json",
-    "lobe-names.json",
-    "asr-polish.json",
-    "wanxiang.json",
     "client.js",
     "mlx-worker.js",
     "worker.py",
@@ -69,9 +60,7 @@
       "inject": [
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-primitives",
-        "@deepseek-ai/dsh-client-ui-slots",
-        "@deepseek-ai/dsh-client-ui-conversation",
-        "@deepseek-ai/dsh-client-ui-chat"
+        "@deepseek-ai/dsh-client-ui-slots"
       ]
     }
   }
