@@ -43,6 +43,34 @@ test('filters isolated pauses in recordings with negative words and numbers whil
   }
 })
 
+test('removing a hesitation repairs only its own punctuation and keeps real clause boundaries', () => {
+  for (const [original, expected] of [
+    ['我想，呃，把这个，呃，插件拆开。', '我想把这个插件拆开。'],
+    ['对于一些，呃，用后面的话更正前面的话的情况。', '对于一些用后面的话更正前面的话的情况。'],
+    ['这个插件，呃，的设置，还有，呃，几个问题。', '这个插件的设置，还有几个问题。'],
+    ['我先，呃，看看，，呃，，然后再说。', '我先看看，然后再说。'],
+    ['先打开设置，嗯，再关闭预览。', '先打开设置，再关闭预览。'],
+    ['第一句。，呃，第二句，呃。第三句，呃，。', '第一句。第二句。第三句。'],
+    ['呃。把标题改短。呃。再看看。', '把标题改短。再看看。'],
+    ['呃。呃。我，呃，想问，呃，一下。呃。', '我想问一下。'],
+    ['我说的是，呃，语音，呃，识别。你能不能，呃，看一下？', '我说的是语音识别。你能不能看一下？'],
+    ['啊？继续吗，呃？先等等，呃！', '啊？继续吗？先等等！'],
+    ['我先试试，， 呃，看看。', '我先试试，看看。'],
+    ['不，呃，要保留。不要，呃，删除还是得确认。', '不，要保留。不要，删除还是得确认。'],
+    ['我先试试。嗯。呃，别提交。', '我先试试。嗯。别提交。'],
+    ['版本 3.14，呃，保留 1,200 个。', '版本 3.14，保留 1,200 个。'],
+  ]) {
+    const cleaned = cleanTranscript(original)
+    assert.equal(cleaned, expected, original)
+    assert.equal(cleanTranscript(cleaned), cleaned)
+    assert.equal(reviseDraft(original, ['cleanup']), cleaned)
+  }
+  for (const text of ['呃？', '嗯。嗯，好的。', '呃，呃。', '呃。呃。', '甲、乙、丙。真的？！', '话说回来，标点……别动。',
+    '这个，呃，这个字怎么写？', '这里写的是“呃。”', '保留，，符号。还有这个，测试一下。']) {
+    assert.equal(cleanTranscript(text), text)
+  }
+})
+
 test('preserves denials, dates, conditions, emphasis, agreement and actual corrections', () => {
   for (const original of ['', '非常非常重要。', '嗯，我同意。', '额，预算有限。', '呃，', '我想，我想。',
     '先提交，不对，先别提交，等我确认。', '我想，我想如果完成再提交。', '改到周一，不对，改到周二。',

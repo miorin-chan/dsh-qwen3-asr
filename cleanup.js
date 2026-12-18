@@ -8,26 +8,43 @@ export function canReviewTranscript(text) {
 // A date or a denial makes collapsing repeated words risky. It does not make a
 // separate hesitation in that sentence (or another sentence) part of the command.
 const preserveOpening = /[不没别勿未无禁否等若才除只需须]|如果|确认|说错|改成|改到|应该是|(?:周|星期)[一二三四五六日天]|[零〇一二三四五六七八九十]{2}|\p{N}|\b(?:no|not|never|unless|until|if|wait)\b/iu
-const pause = /(^|[，,、\t ]+)((?:呃+|嗯)(?:[，,、\t ]+(?:呃+|嗯))*)[，,、\t ]+(?=[\p{Script=Han}A-Za-z0-9])/gu
+const pause = /(^|[，,、\t ]+)((?:呃+|嗯)(?:[，,、\t ]+(?:呃+|嗯))*)(?:[，,、\t ]+(?=[\p{Script=Han}A-Za-z0-9])|[，,、\t ]*$)/gu
 const mention = /^(?:这个字|这个词|这两个字|这样的词|这种词|怎么写|怎么读|是什么意思|是(?:个|一种)?语气词)/u
 const reply = /^(?:好的?|对的?|是的?|没错|没问题|可以|行|我同意|同意|明白了?|知道了|收到)(?:[，,、 ]|$)/u
+
+function insidePhrase(before, after) {
+  if (!/^\p{Script=Han}/u.test(after)) return false
+  if (/(?:不|不要|不是|不想|不行|别|不对|没必要)$/u.test(before)) return false
+  if (/^(?:然后|但是|不过|所以|如果|不对|说错了|等我|先别|再说|也就是说)/u.test(after)) return false
+  return /(?:[把将给和的要想请]|(?<!现)在|帮我|我们|我先|还有|对于|关于|[这那哪每]个|[这那一有]些|一种|一段|一个|能不能|可不可以|说的是)$/u.test(before)
+    || /^(?:的\p{Script=Han}|一下|改成|拆成|做成|变成|换成)/u.test(after)
+    || /[我你他她]$/u.test(before) && /^(?:想|打算|准备|希望|现在|确实|觉得|需要|可以)/u.test(after)
+    || before.endsWith('语音') && /^(?:输入|转写|识别)/u.test(after)
+    || before.endsWith('了') && /^(所有|全部|这些|那些)/u.test(after)
+}
 
 function removePause(match, separator, sounds, offset, sentence) {
   const before = sentence.slice(0, offset)
   const after = sentence.slice(offset + match.length)
+  // The sentence terminator is outside this match. Drop a dangling comma with
+  // a trailing hesitation, but never empty the only utterance or a reply.
+  if (!after) return before.trim() && sounds.includes('呃') ? '' : match
   // Don't turn a standalone response into silence or erase the word being discussed.
   if (/^[呃嗯，,、\t ]+$/u.test(after) || mention.test(after)) return match
   if (sounds.includes('嗯') && reply.test(after)) return match
-  // A pause can split a phrase. Otherwise retain one clause boundary, including
-  // the space in mixed-language dictation.
-  if (/(?:[把将给在和的要想请]|帮我|我们)$/u.test(before) && /^\p{Script=Han}/u.test(after)) return ''
-  if (before.endsWith('了') && /^(所有|全部|这些|那些)/u.test(after)) return ''
-  return separator
+  if (!before) return separator.match(/^[\t ]*/u)[0]
+  if (insidePhrase(before, after)) return ''
+  // Only normalize the boundary we just edited, including mixed-language spacing.
+  const comma = separator.match(/[，,、]/u)?.[0]
+  return comma ? comma + (comma === ',' && /\s/u.test(separator) ? ' ' : '') : ' '
 }
 
 export function cleanTranscript(text) {
   if (!canReviewTranscript(text)) return text
-  return text.replace(/[^。！？!?；;]+/gu, sentence => {
+  // Some recognizers put the pause in a sentence of its own.
+  const spoken = /[^呃嗯，,、\s。！？!?；;]/u.test(text)
+    ? text.replace(/(^|[。！？!?；;])(?:[ \t]*呃+。)+/gu, '$1') : text
+  return spoken.replace(/[^。！？!?；;]+/gu, sentence => {
     const body = sentence.replace(pause, removePause)
     if (preserveOpening.test(body)) return body
     return body.replace(/^(\s*)(我想|我先|我觉得|我打算|帮我|请帮我|我们先|我希望)(?:[，,、 ]*\2)+(?=[\p{Script=Han}A-Za-z])/u, '$1$2')
