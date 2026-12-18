@@ -1,8 +1,10 @@
 # Voice input (Qwen3-ASR)
 
-Transcribes recordings locally on Apple Silicon with Qwen3-ASR 1.7B via MLX Audio.
-The recorder works as before.
+Record as usual in DSH. Qwen transcribes the full recording locally on Apple Silicon when you stop.
 
-Select `Qwen3-ASR 1.7B (MLX, 8-bit)` in **Plugins → Voice input** and click **Download and prepare**.
-The plugin installs Python and MLX, downloads about 2.47 GB of model files, and warms up before reporting ready.
-No terminal is needed. Model download progress appears after the first-time dependency setup.
+Start with 0.6B 8-bit or reuse your existing 1.7B 8-bit download.
+Choose a model and click **Use for voice input**.
+Downloading alone leaves your voice engine unchanged.
+
+Use **Review dictation** to compare suggestions with the draft.
+Automatic cleanup is off by default.

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Entrada de voz (Qwen3-ASR)",
-    "description": "Transcreve gravações localmente com Qwen3-ASR 1.7B."
+    "description": "Gerencie modelos de voz locais e revise o ditado em chinês no rascunho."
   }
 }

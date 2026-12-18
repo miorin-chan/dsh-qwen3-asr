@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { cleanTranscript } from '../cleanup.js'
+import { draftSuggestions, recentTopic, registerDraft, replaceDraft, reviseDraft } from '../draft.js'
+
+const topic = (...prompts) => recentTopic({ navigation: { items: () => prompts.map(prompt => ({ prompt })) } })
+const preview = (text, context) => reviseDraft(text, draftSuggestions(text, context))
+
+test('automatic cleanup only shortens clear introductory hesitations and false starts', () => {
+  const cases = [
+    ['呃，我想，我想把当前绘画移到侧边栏。', '我想把当前绘画移到侧边栏。'],
+    ['我觉得我觉得这样可以。呃，帮我，帮我试一下。', '我觉得这样可以。帮我试一下。'],
+    ['请帮我，请帮我打开 GitHub。', '请帮我打开 GitHub。'],
+    ['我想，我想，我想查看日志。', '我想查看日志。'],
+    ['我先，我先看一下结果。', '我先看一下结果。'],
+  ]
+  for (const [original, expected] of cases) {
+    assert.equal(cleanTranscript(original), expected)
+    assert.equal(cleanTranscript(expected), expected)
+  }
+})
+
+test('preserves denials, dates, conditions, emphasis, agreement and actual corrections', () => {
+  for (const original of ['', '非常非常重要。', '嗯，我同意。', '额，预算有限。', '呃，', '我想，我想。',
+    '先提交，不对，先别提交，等我确认。', '呃，别发送。', '我想，我想如果完成再提交。',
+    '呃，我想，我想设置 8080 端口。', '呃，只有我确认才发。', '呃，我想，我想等待批准。',
+    '改到周一，不对，改到周二。', '呃，先不要改动。', '呃，do not submit.', '呃，周五发货。', '呃，端口八零八零。']) {
+    assert.equal(cleanTranscript(original), original)
+  }
+})
+
+test('both paths skip commands, quotations, references, code and oversized drafts', () => {
+  const repeated = '呃，我想，我想把当前绘画移到侧边栏。'
+  for (const original of ['/goal ' + repeated, repeated + 'git status', repeated + '`sessionId`', '「' + repeated + '」',
+    repeated + '\n下一行', repeated + '旧命令', repeated + '@src', repeated + 'a'.repeat(4096), '呃，运行git push']) {
+    assert.equal(cleanTranscript(original), original)
+    assert.deepEqual(draftSuggestions(original, 'chat'), [])
+  }
+})
+
+test('confirmation preserves the final date or denial plus the complete remaining instruction', () => {
+  for (const [original, expected] of [
+    ['先提交，不对，先别提交，等我确认。', '先别提交，等我确认。'],
+    ['先删除，说错了，别删除，等我回复。', '别删除，等我回复。'],
+    ['把周三，不对，周五的会议取消。', '把周五的会议取消。'],
+    ['改到周一，不对，改到周二。', '改到周二。'],
+    ['周三，不对，安排在周五。', '安排在周五。'],
+  ]) {
+    assert.deepEqual(draftSuggestions(original), ['repair'])
+    assert.equal(preview(original), expected)
+    assert.equal(reviseDraft(original, []), original)
+  }
+  for (const text of ['先别提交，不对，提交。', '先提交，不对，先别推送。', '先提交，不对，别提交，不对，提交。', '发给小林，说错了，发给小张。']) {
+    assert.equal(preview(text), text)
+  }
+})
+
+test('current draft and three recent loaded user prompts are distinct sources of context', () => {
+  const original = '把上一段绘画的标题改短一点。'
+  assert.equal(recentTopic({}), '')
+  assert.equal(topic('会话', '', '', ''), '')
+  assert.equal(topic('A'.repeat(240) + '会话'), '')
+  assert.deepEqual(draftSuggestions(original), [])
+  assert.deepEqual(draftSuggestions(original, topic('请整理聊天记录。')), ['recent'])
+  assert.equal(preview(original, 'chat'), '把上一段会话的标题改短一点。')
+  assert.equal(preview('我喜欢绘画。', 'chat'), '我喜欢绘画。')
+  const candidate = '呃，我想，我想把当前绘画移到侧边栏。'
+  assert.deepEqual(draftSuggestions(candidate), ['cleanup', 'session'])
+  assert.equal(reviseDraft(candidate, ['session']), '呃，我想，我想把当前会话移到侧边栏。')
+  assert.equal(reviseDraft(candidate, ['cleanup']), cleanTranscript(candidate))
+  assert.equal(preview(candidate), '我想把当前会话移到侧边栏。')
+})
+
+test('protects drawing even inside a chat project and during a topic switch', () => {
+  const drawing = '把当前绘画移到侧边栏。'
+  assert.equal(preview(drawing, topic('聊天软件', '先帮我调一下画笔。')), drawing)
+  for (const text of ['我的绘画作品还没有标题。', '把绘画列表按作者排序。', '聊天里的绘画工具怎么打开？',
+    '绘画列表里有很多绘画。', '把这幅绘画放进聊天消息。', '帮我恢复绘画的图层。']) {
+    assert.equal(preview(text, 'chat'), text)
+  }
+})
+
+test('one native undoable compare-and-set, including stale draft and busy rejection', () => {
+  const state = { draft: '呃，我想，我想查看草稿。', draftRev: 34, occurrences: [], phase: 'plain' }
+  const result = cleanTranscript(state.draft)
+  const writes = []
+  const actions = { captureInsertion: () => ({ draftRev: 34 }), insertText: (...args) => { writes.push(args); return true } }
+  for (const patch of [{ draftRev: 35 }, { phase: 'sending' }, { occurrences: [{ offset: 0 }] }]) {
+    assert.equal(replaceDraft(actions, { ...state, ...patch }, result), false)
+  }
+  assert.equal(replaceDraft(actions, state, state.draft), false)
+  assert.equal(replaceDraft({ ...actions, insertText: () => false }, state, result), false)
+  assert.deepEqual(writes, [])
+  assert.equal(replaceDraft(actions, state, result), true)
+  assert.deepEqual(writes, [[result, { start: 0, end: state.draft.length, draftRev: 34 }]])
+})
+
+test('registration is scoped to the composer dock, releases translations and never requests the microphone', () => {
+  const effects = []
+  const registrations = new Map()
+  function register(name, value) {
+    assert.equal(registrations.has(name), false)
+    registrations.set(name, value)
+    return () => registrations.delete(name)
+  }
+  const ctx = {
+    effect: start => effects.push(start()), locale: { register },
+    slots: {
+      inject(name, start) { assert.equal(name, 'conversation.composer.dock'); effects.push(start()) },
+      register(options, view) { assert.equal(typeof view, 'function'); return register(options.name, options) },
+    },
+  }
+  for (let i = 0; i < 2; i++) {
+    registerDraft(ctx, {})
+    const locale = registrations.get('conversation.composer.dock').locale
+    const labels = registrations.get(locale)
+    assert.equal(Object.keys(labels).length, 8)
+    for (const copy of Object.values(labels)) assert.deepEqual(Object.keys(copy), Object.keys(labels.en))
+    while (effects.length) effects.pop()()
+    assert.equal(registrations.size, 0)
+  }
+})

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Spracheingabe (Qwen3-ASR)",
-    "description": "Transkribiert Aufnahmen lokal mit Qwen3-ASR 1.7B."
+    "description": "Lokale Sprachmodelle verwalten und chinesische Diktate im Entwurf prüfen."
   }
 }

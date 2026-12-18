@@ -3,17 +3,18 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "Transcribe recordings locally with Qwen3-ASR 1.7B.",
+  "description": "Manage local MLX speech models and review Chinese dictation on Apple Silicon.",
   "license": "MIT",
   "main": "index.js",
   "icon": "./icon.svg",
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "engines": {
-    "dsh": ">=0.3.0-alpha.1"
+    "dsh": "^0.3.0-rc.4"
   },
   "files": [
     "README.md",
@@ -22,6 +23,10 @@
     "DESIGN.md",
     "docs/README.md",
     "index.js",
+    "manager.js",
+    "models.js",
+    "cleanup.js",
+    "client.js",
     "mlx-worker.js",
     "worker.py",
     "mlx-runtime.js",
@@ -35,11 +40,25 @@
     "licenses"
   ],
   "scripts": {
-    "test": "node --check index.js && node --check mlx-worker.js && node --check mlx-runtime.js && node --test"
+    "build": "node build.mjs",
+    "prepare": "npm run build 1>&2",
+    "check": "node build.mjs --check && node --check client.js && node --test",
+    "test": "npm run build && npm run check"
   },
+  "devDependencies": { "esbuild": "0.28.2" },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-chat"
+      ]
     }
   }
 }

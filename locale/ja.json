@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "音声入力（Qwen3-ASR）",
-    "description": "Qwen3-ASR 1.7B で録音をローカルで文字起こしします。"
+    "description": "ローカル音声モデルを管理し、中国語の音声入力を下書きで確認できます。"
   }
 }

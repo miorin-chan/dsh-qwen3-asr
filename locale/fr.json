@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Saisie vocale (Qwen3-ASR)",
-    "description": "Transcrit les enregistrements en local avec Qwen3-ASR 1.7B."
+    "description": "Gérez les modèles vocaux locaux et relisez la dictée en chinois dans le brouillon."
   }
 }

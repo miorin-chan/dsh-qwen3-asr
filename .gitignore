@@ -1,4 +1,5 @@
 node_modules/
+/client.js
 .mlx-runtime/
 __pycache__/
 *.tgz
