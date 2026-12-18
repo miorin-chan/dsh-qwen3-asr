@@ -1,5 +1,13 @@
 # Third-party notices
 
+- The offline spelling dictionary combines the five JSON files in
+  [CasePolice v2.2.1](https://github.com/made-in-common/case-police/tree/12999cfc321793cf846fdf9ed60bd1b93c2f9ae4/packages/case-police/dict)
+  under the [MIT license](licenses/case-police-MIT.txt), copyright 2021 Anthony Fu.
+- The AI name list contains only the `title` fields of the
+  [LobeHub Icons v6.21.0 catalogue](https://github.com/lobehub/lobe-icons/blob/4ebfe28613454d2b6e71f7d40c44286d6624a155/src/toc.json),
+  copyright 2023 LobeHub, under the [MIT license](licenses/lobe-icons-MIT.txt).
+  Matching filters out ambiguous general words and gives CasePolice precedence on conflicts.
+  The spelling of [MLX](https://github.com/ml-explore/mlx/tree/v0.30.0) follows Apple's project name.
 - Settings rows use `KnobsPanel` and `KnobRow` from `@miorin/dsh-plugin-knobs-ui@0.1.1`.
   The browser bundle includes these layouts under the [MIT license](licenses/dsh-plugin-knobs-ui-MIT.txt).
   DSH supplies React and its own UI controls at runtime.
