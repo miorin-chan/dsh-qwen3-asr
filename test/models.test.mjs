@@ -21,7 +21,7 @@ async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'qwen-store-test-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const runtimeDirectory = join(dir, 'runtime')
-  const store = new ModelStore({ runtimeDirectory })
+  const store = new ModelStore({ runtimeDirectory, dataRoot: null })
   const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('No network expected') })
   return { dir, runtimeDirectory, store, fetch }
 }
@@ -167,7 +167,7 @@ test('cancelled streaming removes its own staging file and preserves unrelated p
 test('a conflicting file late in the manifest prevents writing anything into an external folder', async (t) => {
   const { runtimeDirectory, dir, fetch } = await fixture(t)
   const modelDirectory = join(dir, 'external')
-  const store = new ModelStore({ runtimeDirectory, modelDirectory })
+  const store = new ModelStore({ runtimeDirectory, modelDirectory, dataRoot: null })
   await mkdir(modelDirectory)
   await writeFile(join(modelDirectory, 'model.safetensors'), 'personal')
   await assert.rejects(store.download(legacy, t.signal), /Refusing to replace/)
@@ -179,7 +179,7 @@ test('a conflicting file late in the manifest prevents writing anything into an 
 test('external overrides and coincident model directories cannot be removed', async (t) => {
   const { runtimeDirectory, dir, store } = await fixture(t)
   const modelDirectory = join(dir, 'external')
-  const custom = new ModelStore({ runtimeDirectory, modelDirectory })
+  const custom = new ModelStore({ runtimeDirectory, modelDirectory, dataRoot: null })
   assert.equal(custom.directory(legacy), modelDirectory)
   assert.equal(custom.directory(small), store.directory(small))
   await mkdir(modelDirectory)
@@ -187,7 +187,7 @@ test('external overrides and coincident model directories cannot be removed', as
   assert.deepEqual(await custom.inspect(legacy), { ...empty, bytes: content.length })
   await assert.rejects(custom.remove(legacy), /configured modelDirectory/)
   assert.deepEqual(await readFile(join(modelDirectory, resource)), content)
-  const overlap = new ModelStore({ runtimeDirectory, modelDirectory: store.directory(small) })
+  const overlap = new ModelStore({ runtimeDirectory, modelDirectory: store.directory(small), dataRoot: null })
   await mkdir(overlap.directory(small), { recursive: true })
   await writeFile(join(overlap.directory(small), resource), content)
   await assert.rejects(overlap.remove(small), /conflicts/)
@@ -213,7 +213,7 @@ test('does not follow a symlink at the runtime, model root, model directory or f
   await writeFile(join(outside, resource), content)
   for (const component of ['', 'models', `models/${small.id}`]) {
     const runtimeDirectory = join(dir, `runtime-${component.length}`)
-    const store = new ModelStore({ runtimeDirectory })
+    const store = new ModelStore({ runtimeDirectory, dataRoot: null })
     const path = join(runtimeDirectory, component)
     await mkdir(join(path, '..'), { recursive: true })
     await symlink(outside, path, process.platform === 'win32' ? 'junction' : 'dir')
@@ -221,7 +221,7 @@ test('does not follow a symlink at the runtime, model root, model directory or f
     await assert.rejects(store.download(small, t.signal), /Unsafe/)
     await assert.rejects(store.remove(small), /Unsafe/)
   }
-  const store = new ModelStore({ runtimeDirectory: join(dir, 'real') })
+  const store = new ModelStore({ runtimeDirectory: join(dir, 'real'), dataRoot: null })
   const folder = store.directory(small)
   await mkdir(folder, { recursive: true })
   const path = join(folder, resource)
@@ -247,4 +247,131 @@ test('never overwrites or deletes a foreign file, even at the expected size or d
   await assert.rejects(store.remove(legacy), /checksum mismatch/)
   assert.deepEqual(await readFile(path), foreign)
   assert.deepEqual(await readdir(store.directory(legacy)), [resource])
+})
+
+test('DSH_HOME shares only model files and an explicit dataRoot takes precedence', async t => {
+  const { dir, runtimeDirectory, fetch } = await fixture(t)
+  const before = process.env.DSH_HOME
+  t.after(() => {
+    if (before === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = before
+  })
+  const home = join(dir, 'home')
+  const dataRoot = join(home, 'speech-to-text', 'qwen3-asr')
+  process.env.DSH_HOME = home
+  const viaEnv = new ModelStore({ runtimeDirectory })
+  process.env.DSH_HOME = join(dir, 'another-home')
+  const other = new ModelStore({ runtimeDirectory })
+  const configured = new ModelStore({ runtimeDirectory: join(dir, 'other-runtime'), dataRoot })
+  delete process.env.DSH_HOME
+  const desktop = new ModelStore({ runtimeDirectory, dataRoot })
+  const custom = new ModelStore({ runtimeDirectory, dataRoot, modelDirectory: join(dir, 'external') })
+  const standalone = new ModelStore({ runtimeDirectory })
+  assert.equal(standalone.directory(legacy), join(runtimeDirectory, 'model'))
+  assert.equal(custom.directory(legacy), join(dir, 'external'))
+  await assert.rejects(custom.remove(legacy), /configured modelDirectory/)
+  assert.throws(() => new ModelStore({ runtimeDirectory, dataRoot: 'relative' }), /absolute/)
+  for (const model of [...MLX_MODELS, ...ONNX_MODELS]) {
+    const expected = join(dataRoot, 'models', model.id)
+    assert.equal(viaEnv.directory(model), expected)
+    assert.equal(configured.directory(model), expected)
+    assert.equal(desktop.directory(model), expected)
+    assert.notEqual(other.directory(model), expected)
+    if (model !== legacy) assert.equal(custom.directory(model), expected)
+    assert.deepEqual(await desktop.inspect(model), empty)
+  }
+  assert.deepEqual(await readdir(dir), [])
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('preparation copies only verified old files, keeping the old runtime independent and read-only', async t => {
+  const { dir, runtimeDirectory, store: old, fetch } = await fixture(t)
+  const dataRoot = join(dir, 'shared')
+  const store = new ModelStore({ runtimeDirectory, dataRoot })
+  const peer = new ModelStore({ runtimeDirectory: join(dir, 'other'), dataRoot })
+  fetch.mock.mockImplementation(async () => new Response(null, { status: 503 }))
+  for (const model of [legacy, small]) {
+    const runtime = old.directory(model)
+    await mkdir(runtime, { recursive: true })
+    await writeFile(join(runtime, resource), content)
+    await writeFile(join(runtime, 'chat_template.json'), Buffer.alloc(1161))
+    await writeFile(join(runtime, 'personal'), 'not a model')
+    assert.deepEqual(await store.inspect(model), empty)
+    await assert.rejects(store.download(model, t.signal), /chat_template.json: HTTP 503/)
+    const folder = store.directory(model)
+    assert.deepEqual(await readdir(folder), [resource])
+    assert.deepEqual(await peer.inspect(model), { complete: false, bytes: content.length, removable: true })
+    const file = join(folder, resource)
+    assert.notEqual((await lstat(file)).ino, (await lstat(join(runtime, resource))).ino)
+    await assert.rejects(peer.remove(model, undefined, 0), /changed since confirmation/)
+    assert.deepEqual(await readFile(file), content)
+    await peer.remove(model, undefined, content.length)
+    assert.deepEqual(await readdir(folder), [])
+    assert.deepEqual(await readFile(join(runtime, resource)), content)
+    assert.deepEqual(await readFile(join(runtime, 'chat_template.json')), Buffer.alloc(1161))
+    assert.equal(await readFile(join(runtime, 'personal'), 'utf8'), 'not a model')
+  }
+  assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('a changed shared file is neither reused, overwritten nor removed, even at the pinned size', async t => {
+  const { dir, runtimeDirectory, fetch } = await fixture(t)
+  const store = new ModelStore({ runtimeDirectory, dataRoot: join(dir, 'root') })
+  const folder = store.directory(small)
+  const path = join(folder, resource)
+  await mkdir(folder, { recursive: true })
+  await writeFile(path, content)
+  assert.equal((await store.inspect(small)).removable, true)
+  const damaged = Buffer.alloc(content.length)
+  await writeFile(path, damaged)
+  assert.deepEqual(await store.inspect(small), { ...empty, bytes: damaged.length })
+  await assert.rejects(store.download(small, t.signal), /checksum mismatch/)
+  await assert.rejects(store.remove(small), /checksum mismatch/)
+  assert.deepEqual(await readFile(path), damaged)
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('shared paths reject symlinks and a configured directory belonging to another model', async t => {
+  const { dir, runtimeDirectory, fetch } = await fixture(t)
+  const outside = join(dir, 'outside')
+  await mkdir(outside)
+  await writeFile(join(outside, resource), content)
+  for (const [index, component] of ['speech-to-text', 'speech-to-text/qwen3-asr',
+    'speech-to-text/qwen3-asr/models', `speech-to-text/qwen3-asr/models/${small.id}`].entries()) {
+    const home = join(dir, String(index))
+    const store = new ModelStore({ runtimeDirectory, dataRoot: join(home, 'speech-to-text', 'qwen3-asr') })
+    const path = join(home, component)
+    await mkdir(join(path, '..'), { recursive: true })
+    await symlink(outside, path, process.platform === 'win32' ? 'junction' : 'dir')
+    await assert.rejects(store.inspect(small), /Unsafe/)
+    await assert.rejects(store.download(small, t.signal), /Unsafe/)
+    await assert.rejects(store.remove(small), /Unsafe/)
+  }
+  const dataRoot = join(dir, 'shared')
+  const modelDirectory = join(dataRoot, 'models', small.id)
+  const store = new ModelStore({ runtimeDirectory, dataRoot, modelDirectory })
+  await mkdir(modelDirectory, { recursive: true })
+  await writeFile(join(modelDirectory, resource), content)
+  await assert.rejects(store.remove(small), /conflicts/)
+  assert.deepEqual(await readFile(join(modelDirectory, resource)), content)
+  assert.deepEqual(await readFile(join(outside, resource)), content)
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('concurrent installations accept a verified winner without replacing it', async t => {
+  const { dir, runtimeDirectory, fetch } = await fixture(t)
+  const dataRoot = join(dir, 'shared')
+  const first = new ModelStore({ runtimeDirectory, dataRoot })
+  const second = new ModelStore({ runtimeDirectory: join(dir, 'other'), dataRoot })
+  const ready = Promise.withResolvers()
+  let count = 0
+  fetch.mock.mockImplementation(async url => {
+    if (!url.endsWith(resource)) return new Response(null, { status: 503 })
+    if (++count === 2) ready.resolve()
+    await ready.promise
+    return new Response(content)
+  })
+  await Promise.all([first, second].map(store => assert.rejects(store.download(small, t.signal), /HTTP 503/)))
+  assert.deepEqual(await readdir(first.directory(small)), [resource])
+  assert.deepEqual(await readFile(join(second.directory(small), resource)), content)
 })

@@ -1,5 +1,6 @@
 export const labels = {
   zh: {
+    sharedWarning: '共用此目录的其他安装也会失去这些模型文件。',
     incompatible: '当前 DSH 未提供所需的界面组件。请更新 DSH 后重新打开插件页。',
     title: '本地语音模型', stored: '模型文件共占用 {size}', refresh: '刷新',
     tip: '四款常规 Qwen3-ASR 都支持中英混说，默认选用 0.6B 8 位。首次准备会安装共用的 Python 和 MLX 环境。下载模型不会切换引擎。',
@@ -16,6 +17,7 @@ export const labels = {
     protected: '文件有变化或受保护，请刷新后核对。', switchFirst: '删除使用中的模型前，请先切换模型或语音引擎。',
   },
   en: {
+    sharedWarning: 'Other installations sharing this folder will also lose these model files.',
     incompatible: 'Required UI controls are unavailable. Update DSH and reopen this page.',
     title: 'Local speech models', stored: 'Model files use {size}', refresh: 'Refresh',
     tip: 'All four standard Qwen3-ASR models support mixed Chinese and English. The default is 0.6B 8-bit. Initial setup installs Python and MLX. Downloading a model keeps your current engine.',
@@ -32,6 +34,7 @@ export const labels = {
     protected: 'Files changed or are protected. Refresh before trying again.', switchFirst: 'Switch models or voice engines before deleting the model in use.',
   },
   ja: {
+    sharedWarning: 'このフォルダーを共有する他の環境でもモデルファイルを使えなくなります。',
     incompatible: '必要な UI 部品を利用できません。DSH を更新してこの画面を開き直してください。',
     other: '別のエンジンが有効です。Qwen を使うには「音声入力に使用」を選んでください。', choose: 'Qwen 用に選択', cancelling: 'キャンセル中', changed: '選択中のモデルが変わりました。確認してください。',
     title: 'ローカル音声モデル', stored: 'モデルの使用容量 {size}', refresh: '更新',
@@ -44,6 +47,7 @@ export const labels = {
     unavailable: '音声入力と Qwen を有効にして更新してください。', busy: 'モデルは使用中です。後でもう一度お試しください。', protected: 'ファイルが変更または保護されています。更新してください。', switchFirst: '削除する前に別のモデルか音声エンジンに切り替えてください。',
   },
   de: {
+    sharedWarning: 'Auch andere Installationen, die diesen Ordner nutzen, verlieren diese Modelldateien.',
     incompatible: 'Erforderliche Bedienelemente fehlen. Aktualisiere DSH und öffne diese Seite erneut.',
     other: 'Ein anderer Dienst ist aktiv. Zum Wechseln „Für Spracheingabe nutzen“ wählen.', choose: 'Für Qwen wählen', cancelling: 'Wird abgebrochen', changed: 'Das Modell hat sich geändert. Auswahl prüfen.',
     title: 'Lokale Sprachmodelle', stored: 'Modelldateien belegen {size}', refresh: 'Aktualisieren',
@@ -56,6 +60,7 @@ export const labels = {
     unavailable: 'Spracheingabe und Qwen aktivieren, dann aktualisieren.', busy: 'Modell in Verwendung. Später erneut versuchen.', protected: 'Dateien geändert oder geschützt. Bitte aktualisieren.', switchFirst: 'Vor dem Löschen Modell oder Spracherkennung wechseln.',
   },
   fr: {
+    sharedWarning: 'Les autres installations qui partagent ce dossier perdront aussi ces fichiers de modèle.',
     incompatible: 'Certains composants sont indisponibles. Mettez à jour DSH et rouvrez cette page.',
     other: 'Un autre moteur est actif. Cliquez sur « Utiliser pour la dictée » pour activer Qwen.', choose: 'Choisir pour Qwen', cancelling: 'Annulation', changed: 'Le modèle a changé. Vérifiez votre choix.',
     title: 'Modèles vocaux locaux', stored: 'Fichiers des modèles · {size}', refresh: 'Actualiser',
@@ -68,6 +73,7 @@ export const labels = {
     unavailable: 'Activez la saisie vocale et Qwen, puis actualisez.', busy: 'Modèle occupé. Réessayez plus tard.', protected: 'Fichiers modifiés ou protégés. Actualisez.', switchFirst: 'Changez de modèle ou de moteur avant la suppression.',
   },
   es: {
+    sharedWarning: 'Otras instalaciones que compartan esta carpeta también perderán estos archivos del modelo.',
     incompatible: 'Faltan controles de la interfaz. Actualiza DSH y vuelve a abrir esta página.',
     other: 'Hay otro motor activo. Pulsa «Usar para dictado» para activar Qwen.', choose: 'Elegir para Qwen', cancelling: 'Cancelando', changed: 'Ha cambiado el modelo. Revisa tu elección.',
     title: 'Modelos de voz locales', stored: 'Archivos de modelos · {size}', refresh: 'Actualizar',
@@ -80,6 +86,7 @@ export const labels = {
     unavailable: 'Activa la entrada de voz y Qwen y actualiza.', busy: 'Modelo ocupado. Inténtalo más tarde.', protected: 'Archivos protegidos o modificados. Actualiza.', switchFirst: 'Cambia de modelo o de motor antes de eliminarlo.',
   },
   pt: {
+    sharedWarning: 'Outras instalações que compartilham esta pasta também perderão estes arquivos do modelo.',
     incompatible: 'Faltam controles da interface. Atualize o DSH e reabra esta página.',
     other: 'Outro mecanismo está ativo. Selecione “Usar para ditado” para ativar o Qwen.', choose: 'Escolher para Qwen', cancelling: 'Cancelando', changed: 'O modelo mudou. Verifique a seleção.',
     title: 'Modelos de voz locais', stored: 'Arquivos dos modelos · {size}', refresh: 'Atualizar',
@@ -92,6 +99,7 @@ export const labels = {
     unavailable: 'Ative a entrada de voz e o Qwen e atualize.', busy: 'Modelo ocupado. Tente mais tarde.', protected: 'Arquivos alterados ou protegidos. Atualize.', switchFirst: 'Troque de modelo ou mecanismo antes de excluir.',
   },
   ru: {
+    sharedWarning: 'Другие установки, использующие эту папку, тоже потеряют эти файлы модели.',
     incompatible: 'Необходимые компоненты недоступны. Обновите DSH и снова откройте эту страницу.',
     other: 'Используется другой движок. Чтобы включить Qwen, нажмите «Для голосового ввода».', choose: 'Выбрать для Qwen', cancelling: 'Отмена…', changed: 'Модель изменилась. Проверьте выбор.',
     title: 'Локальные модели речи', stored: 'Файлы моделей занимают {size}', refresh: 'Обновить',

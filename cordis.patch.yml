@@ -1,4 +1,5 @@
 - insert:
     - id: qwen3-asr-1.7b
       name: '@miorin/dsh-qwen3-asr'
-      config: {}
+      config:
+        dataRoot: !!js dshHomePath('speech-to-text', 'qwen3-asr')

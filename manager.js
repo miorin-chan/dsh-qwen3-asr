@@ -51,7 +51,7 @@ export function createManager(speech, voice) {
         return {
           id, name, bytes, active, installed: file?.bytes ?? 0, complete: file?.complete ?? false,
           removable: !!file?.removable && !protectedModel && !item.inFlight,
-          external: store.external(item.model), preparing: !!item.preparation.downloading,
+          external: store.external(item.model), location: store.location(item.model), preparing: !!item.preparation.downloading,
           phase: !file ? 'failed' : item.removing ? 'removing' : state.phase,
           ...(state.phase === 'downloading' && { completed: state.completedBytes, total: state.totalBytes }),
           ...(state.phase === 'failed' && { message: state.message.slice(0, 360) }),
@@ -74,7 +74,7 @@ export function createManager(speech, voice) {
       item.removing = true
       try {
         await item.worker.stop()
-        await store.remove(item.model, guard)
+        await store.remove(item.model, guard, input.confirmBytes)
         item.preparation.set({ phase: 'unprepared' })
       } finally {
         item.removing = false

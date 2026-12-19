@@ -69,12 +69,18 @@ Switching waits for the current transcription to finish and saves the new choice
 
 ## Local files and disabling Qwen
 
-Managed tools, models and Python live under `.mlx-runtime/` for MLX or `.onnx-runtime/` for CPU inference.
-These directories stay out of Git and the npm package.
-Each backend uses its own model format.
-The plugin checks the size and SHA-256 hash of each new model file against a pinned version.
+Installations using the same DSH home share model files in `$DSH_HOME/speech-to-text/qwen3-asr/models/<model-id>`.
+The model panel shows a symbolic path for downloaded files.
+Each backend uses its own model IDs.
+Python, tools and virtual environments stay under `.mlx-runtime/` for MLX or `.onnx-runtime/` for CPU inference.
+After changing installations, **Prepare** may still need to install the local runtime.
+
+The plugin checks file sizes and SHA-256 hashes against a pinned version before reusing shared models.
+If a shared model is missing or incomplete, a verified complete copy under the old runtime works in place, read-only.
+During a download the plugin can copy verified files from an incomplete old snapshot without modifying the originals.
 Before deleting a model in use, switch models or choose another recognition service.
-Confirm the model name and disk usage on the plugin page.
+Check the model name, path and disk usage before confirming.
+Deleting shared files affects every installation using them.
 The plugin verifies the files again before deletion and leaves external model folders, unrelated files,
 old ONNX caches and the system Python installation alone.
 
@@ -85,16 +91,20 @@ Downloaded files stay on disk. You can still choose SenseVoice or cloud recognit
 
 | Configuration | Default | Purpose |
 | --- | --- | --- |
-| `runtimeDirectory` | `.mlx-runtime` or `.onnx-runtime` in the plugin directory | Absolute path for plugin-managed files |
+| `dataRoot` | `dshHomePath('speech-to-text', 'qwen3-asr')` | Absolute directory containing `models/<model-id>` |
+| `runtimeDirectory` | `.mlx-runtime` or `.onnx-runtime` in the plugin directory | Absolute directory for managed Python and tools |
 | `pythonPath` | Managed Python under `runtimeDirectory` | Absolute path to an environment with the selected backend's dependencies. The plugin never installs into a configured override |
-| `modelDirectory` | `model` under `runtimeDirectory` | Override for the original MLX 1.7B 8-bit model only. External folders cannot be deleted |
+| `modelDirectory` | unset | Absolute override for the original MLX 1.7B 8-bit model only. External folders cannot be deleted |
 | `cpuOnly` | `false` | Set to `true` on Apple Silicon to use the CPU models instead of MLX |
 | `maxNewTokens` | `2048` | Maximum output tokens per recording |
 | `hotwords` | empty | Comma-separated prompt hints. Experimental and may leak into the transcript |
 
 Managed Python uses `venv/bin/python` for MLX, `venv-onnx/bin/python` for CPU on Unix
 and `venv-onnx/Scripts/python.exe` on Windows.
-Other models live in `models/<model-id>` under `runtimeDirectory`.
+The DSH bundle supplies `dataRoot` even when the Host process has no `DSH_HOME` environment variable.
+Direct callers without `dataRoot` use `DSH_HOME` when available.
+An explicit standalone `runtimeDirectory` without `dataRoot` keeps the original `model` (MLX 1.7B 8-bit)
+and `models/<model-id>` layout.
 DSH saves the model choice in the current profile.
 Qwen3-ASR accepts `auto`, `zh`, `en`, `yue`, `ja` and `ko`.
 FormalASR uses Chinese for both `auto` and `zh`.

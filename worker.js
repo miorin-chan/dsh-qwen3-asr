@@ -29,7 +29,8 @@ export class Worker {
         HF_HUB_OFFLINE: '1',
         TRANSFORMERS_OFFLINE: '1',
         QWEN3_BACKEND: this.backend,
-        QWEN3_MODEL_DIR: this.modelDirectory,
+        // The store resolves shared versus legacy files during the asynchronous probe.
+        QWEN3_MODEL_DIR: this.modelDirectory(),
         QWEN3_MAX_NEW_TOKENS: String(this.maxNewTokens),
       },
       stdio: ['pipe', 'pipe', 'pipe'],

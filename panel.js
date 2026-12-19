@@ -10,6 +10,7 @@ const styles = `
 [data-dsh-aggregate-member] .q3-models .knobs-heading{display:none}
 .q3-models .q3-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .q3-models .q3-tool{width:28px;padding:0}
+.q3-models .q3-path{overflow-wrap:anywhere;user-select:text}
 .q3-models progress{display:block;max-width:100%;width:240px;height:6px;margin-top:4px;accent-color:var(--dsw-alias-brand-primary)}
 .q3-remove-modal[role=dialog]{max-height:100%}
 .q3-remove-modal .q3-remove-content{min-height:0;overflow:auto;overflow-wrap:anywhere}
@@ -130,17 +131,18 @@ function panel(ui) {
         : !active ? button(list.using ? 'select' : 'choose', action('select'))
         : !list.using ? button('use', action('use'), { variant: 'primary' }) : null
       const remove = !checking && item.removable && tool('remove', IconTrashOutlineRegular,
-        () => setConfirm({ id, installed, title }), { variant: 'outline', className: `q3-tool ${KNOBS_DANGER_CLASS}`, 'aria-label': `${t('remove')} ${title}` })
+        () => setConfirm({ id, installed, title, location: item.location }), { variant: 'outline', className: `q3-tool ${KNOBS_DANGER_CLASS}`, 'aria-label': `${t('remove')} ${title}` })
       return h(KnobRow, {
         key: id, role: 'group', 'aria-label': title, 'data-qwen-model': id,
         title, indicator, description: details.join(' · '),
-        extraCopy: checking && h('progress', { 'aria-label': status, value: progress, max: 1 }),
+        extraCopy: checking ? h('progress', { 'aria-label': status, value: progress, max: 1 })
+          : installed > 0 && item.location && h('div', { className: `q3-path ${KNOBS_PREVIEW_CLASS}` }, item.location),
         feedback: phase === 'failed' && item.message ? { tone: 'alert', text: item.message } : undefined,
         control: main || remove ? h(React.Fragment, null, remove, main) : undefined,
       })
     }
     const close = () => setConfirm(undefined)
-    const removable = confirm && list.models.some(m => m.id === confirm.id && m.installed === confirm.installed && m.removable)
+    const removable = confirm && list.models.some(m => m.id === confirm.id && m.installed === confirm.installed && m.location === confirm.location && m.removable)
     const unsupported = list?.backend === 'unsupported'
     const summary = h('div', { className: `q3-summary ${KNOBS_PREVIEW_CLASS}` },
       list && !unsupported && t('stored', { size: size(list.models.reduce((sum, model) => sum + model.installed, 0)) }),
@@ -156,7 +158,8 @@ function panel(ui) {
       confirm && h(Modal, {
         open: true, tone: 'warning', title: t('confirm'), closeLabel: t('cancel'), onClose: close,
         className: 'q3-remove-modal', contentClassName: 'q3-remove-content',
-        description: removable ? t('question', { name: confirm.title, size: size(confirm.installed) }) : t('changed'),
+        description: removable ? [t('question', { name: confirm.title, size: size(confirm.installed) }),
+          t('sharedWarning')].join(' ') : t('changed'),
         footer: h(React.Fragment, null,
           h(Button, { variant: 'outline', 'data-modal-autofocus': true, onClick: close }, t('cancel')),
           h(Button, { variant: 'primary', className: 'q3-confirm', disabled: busy || !removable,
