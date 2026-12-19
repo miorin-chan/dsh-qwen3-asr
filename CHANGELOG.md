@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 — 2026-12-19
+
+- Share verified Qwen model files within a `DSH_HOME`
+  and display model removal paths alongside protected runtime cache guidance.
+- Await cancellable optional text refinement and resolve model paths at load time.
+
 ## 0.1.1 — 2026-12-18
 
 - Transcribe locally on Windows, Linux and Intel Macs with Qwen3-ASR 0.6B or 1.7B on the CPU.
