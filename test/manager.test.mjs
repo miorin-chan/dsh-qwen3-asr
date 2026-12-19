@@ -96,7 +96,7 @@ test('absent, failed and invalid text transforms never lose a recording or swall
   t.mock.method(voice.active.worker, 'transcribe', async () => source)
   const fail = () => { throw new Error('unavailable') }
   for (const capture of [fail, () => fail, () => null, () => () => '  ', () => () => 42,
-    () => async () => fail(), async () => fail(), () => () => Promise.resolve('async')]) {
+    () => async () => fail(), async () => fail(), () => () => Promise.resolve(' ')]) {
     ctx.bail = capture
     assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
   }
@@ -105,6 +105,23 @@ test('absent, failed and invalid text transforms never lose a recording or swall
   ctx.bail = t.mock.fn()
   await assert.rejects(voice.transcribe(defaults, controller.signal), { name: 'AbortError' })
   assert.equal(ctx.bail.mock.callCount(), 0)
+})
+
+test('awaits optional text refinement and cancels promptly even when a transform ignores cancellation', async t => {
+  const { available, ctx, voice } = await fixture(t)
+  available(small)
+  const raw = { text: '原文', inferenceSeconds: .12, audioSeconds: 2 }
+  t.mock.method(voice.active.worker, 'transcribe', async () => raw)
+  ctx.bail = () => async text => `${text}已整理`
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...raw, text: '原文已整理' })
+  const controller = new AbortController()
+  const started = Promise.withResolvers()
+  ctx.bail = (_, signal) => () => { started.resolve(signal); return new Promise(() => {}) }
+  const pending = voice.transcribe(defaults, controller.signal)
+  const signal = await started.promise
+  controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.ok(signal.aborted)
 })
 
 test('an existing profile retains the selected model and any unowned preference fields', async t => {

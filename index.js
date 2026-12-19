@@ -38,7 +38,10 @@ class Runtime {
     this.python = config.pythonPath ?? join(this.directory, target.venv, ...target.python)
     if (!isAbsolute(this.python)) throw new Error('Qwen3-ASR pythonPath must be an absolute path')
     this.managed = config.pythonPath == null
-    this.store = new ModelStore({ runtimeDirectory: this.directory, modelDirectory: config.modelDirectory })
+    this.store = new ModelStore({
+      runtimeDirectory: this.directory, modelDirectory: config.modelDirectory,
+      dataRoot: config.dataRoot ?? (config.runtimeDirectory == null ? undefined : null),
+    })
     this.lifetime = new AbortController()
     this.tail = Promise.resolve()
   }
@@ -186,7 +189,7 @@ class Recognizer {
     this.preparation = new Preparation(this)
     this.worker = new Worker({
       backend: runtime.target.backend,
-      pythonPath: runtime.python, modelDirectory: runtime.store.directory(model), maxNewTokens: config.maxNewTokens ?? 2048,
+      pythonPath: runtime.python, modelDirectory: () => runtime.store.directory(model), maxNewTokens: config.maxNewTokens ?? 2048,
       onExit: (error) => {
         if (this.preparation.snapshot().phase !== 'ready') return
         this.preparation.set(error ? { phase: 'failed', message: error.message } : { phase: 'standby' })
@@ -237,15 +240,27 @@ class Recognizer {
   }
 }
 
-// The optional Cordis listener supplies a synchronous text transform at the
-// start of the request. No recording or session data crosses this boundary.
-// A faulty extension must not turn a successful transcription into an error.
-function optionalTransform(run) {
+// Pin the user's choice before recognition. Share only cancellation and text.
+function optionalTransform(run, signal) {
   try {
-    const value = run()
+    const value = run(signal)
     if (!value?.then) return value
     Promise.resolve(value).catch(() => {})
   } catch { /* Ignore unavailable extensions. */ }
+}
+
+async function transformedText(transform, original, signal) {
+  const aborted = Promise.withResolvers()
+  const cancel = () => aborted.resolve(original)
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    const text = await Promise.race([transform(original), aborted.promise])
+    return typeof text === 'string' && text.trim() ? text : original
+  } catch {
+    return original
+  } finally {
+    signal.removeEventListener('abort', cancel)
+  }
 }
 
 // The original identity is a saved DSH preference. Changing a snapshot must
@@ -284,12 +299,14 @@ class VoiceInput {
 
   async transcribe(input, signal) {
     signal.throwIfAborted()
-    const transform = optionalTransform(this.captureTransform)
+    const lifetime = AbortSignal.any([signal, this.runtime.lifetime.signal])
+    const transform = optionalTransform(this.captureTransform, lifetime)
     const result = await this.active.transcribe(input, signal)
-    signal.throwIfAborted()
+    lifetime.throwIfAborted()
     if (typeof transform !== 'function' || !result.text) return result
-    const text = optionalTransform(() => transform(result.text))
-    return typeof text === 'string' && text.trim() ? { ...result, text } : result
+    const text = await transformedText(transform, result.text, AbortSignal.any([lifetime, AbortSignal.timeout(16000)]))
+    lifetime.throwIfAborted()
+    return { ...result, text }
   }
 }
 
@@ -312,7 +329,8 @@ export async function registerVoice(ctx, config, target) {
   const legacy = mlx && (config.modelDirectory || (await runtime.store.inspect(MLX_MODELS[0]).catch(() => undefined))?.complete)
   const fallback = mlx && !legacy ? 'qwen3-asr-0.6b-8bit' : catalog[0].id
   runtime.selected = models.find(item => item.model.id === saved?.model) ?? models.find(item => item.model.id === fallback)
-  const provider = new VoiceInput(runtime, models, preferences, () => ctx.bail('miorin/speech/transform'))
+  ctx.on?.('miorin/speech/async', () => true)
+  const provider = new VoiceInput(runtime, models, preferences, signal => ctx.bail('miorin/speech/transform', signal))
   ctx.effect(() => {
     const unregister = ctx.speechToText.register(provider)
     for (const model of models) void model.preparation.inspect()
