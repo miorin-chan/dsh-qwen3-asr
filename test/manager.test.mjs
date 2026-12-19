@@ -116,6 +116,64 @@ test('advisories stay with the recording that produced them, including out-of-or
   assert.deepEqual(other, { ...source, text: second.after, dictationAdvisories: [second] })
 })
 
+test('only a marked model edit carries the exact original, with optional advice and no retry', async t => {
+  const { ctx, voice, records } = await fixture(t)
+  const source = Object.freeze({ text: '然后，然后先别提交。\n等我确认。', inferenceSeconds: .12, audioSeconds: 2 })
+  t.mock.method(voice.active, 'transcribe', async () => source)
+  const edited = '然后先别提交。\n等我确认。'
+  const hint = { before: '先别提交', after: '先提交' }
+  const ticket = 'a'.repeat(64)
+  const previous = [...records]
+  ctx.bail = () => () => edited
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: edited })
+  ctx.bail = (_, signal, advise, retry, refined) => async () => {
+    await turn()
+    refined()
+    return edited
+  }
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: edited, dictationOriginal: source.text })
+  ctx.bail = (_, signal, advise, retry, refined) => () => {
+    retry(ticket)
+    refined()
+    advise([hint])
+    return edited.replace('别', '')
+  }
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), {
+    ...source, text: edited.replace('别', ''), dictationOriginal: source.text, dictationAdvisories: [hint],
+  })
+  ctx.bail = (_, signal, advise, retry, refined) => text => { refined(); retry(ticket); return text }
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, dictationRetry: ticket })
+  assert.deepEqual([...records], previous)
+})
+
+test('early and late model markers cannot leak into overlapping rule edits', async t => {
+  const { ctx, voice } = await fixture(t)
+  const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
+  t.mock.method(voice.active, 'transcribe', async () => source)
+  const started = Promise.withResolvers(), release = Promise.withResolvers()
+  let late
+  ctx.bail = (_, signal, advise, retry, refined) => {
+    refined()
+    return async text => {
+      started.resolve()
+      await release.promise
+      late()
+      return text + '。'
+    }
+  }
+  const pending = voice.transcribe(defaults, t.signal)
+  await started.promise
+  ctx.bail = (_, signal, advise, retry, refined) => text => {
+    late = refined
+    refined()
+    return text + '！'
+  }
+  const other = await voice.transcribe(defaults, t.signal)
+  release.resolve()
+  assert.deepEqual(await pending, { ...source, text: source.text + '。' })
+  assert.deepEqual(other, { ...source, text: source.text + '！', dictationOriginal: source.text })
+})
+
 test('retry tickets stay with their original recordings when transforms finish out of order', async t => {
   const { ctx, voice } = await fixture(t)
   const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
@@ -211,15 +269,16 @@ test('only bounded before/after pairs are copied and invalid advice cannot disca
   assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: '新文', dictationAdvisories: pairs })
 })
 
-test('failed, unchanged, empty and timed out edits discard any pending advice', async t => {
+test('failed, unchanged, empty and timed out edits discard advice and the model marker', async t => {
   const { ctx, voice } = await fixture(t)
   const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
   t.mock.method(voice.active, 'transcribe', async () => source)
   const timeout = new AbortController()
   t.mock.method(AbortSignal, 'timeout', () => timeout.signal)
   for (const edit of [() => source.text, () => ' ', () => 42, () => { throw new Error('failed') },
-    async () => { timeout.abort(); return '先提交' }]) {
-    ctx.bail = (_, signal, advise) => () => {
+    async () => { throw Error('failed') }, async () => { timeout.abort(); return '先提交' }]) {
+    ctx.bail = (_, signal, advise, retry, refined) => () => {
+      refined()
       advise([{ before: source.text, after: '先提交' }])
       return edit()
     }
@@ -254,7 +313,8 @@ test('awaits optional text refinement and cancels promptly even when a transform
   assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...raw, text: '原文已整理' })
   const controller = new AbortController()
   const started = Promise.withResolvers()
-  ctx.bail = (_, signal, advise, retry) => () => {
+  ctx.bail = (_, signal, advise, retry, refined) => () => {
+    refined()
     retry('a'.repeat(64))
     advise([{ before: '原文', after: '新文' }])
     started.resolve(signal)

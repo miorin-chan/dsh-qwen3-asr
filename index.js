@@ -264,6 +264,8 @@ function optionalTransform(run, signal) {
       if (pending && !signal.aborted && typeof ticket === 'string' && /^[0-9a-f]{64}$/.test(ticket)) {
         pending.retry = ticket
       }
+    }, () => {
+      if (pending && !signal.aborted) pending.refined = true
     })
     if (typeof transform !== 'function') {
       if (transform?.then) Promise.resolve(transform).catch(() => {})
@@ -279,10 +281,12 @@ function optionalTransform(run, signal) {
         const output = transform(result.text)
         const text = typeof output === 'string' ? output : await Promise.race([output, aborted.promise])
         if (stop.aborted || typeof text !== 'string' || !text.trim()) return result
-        const { advisories, retry } = pending
+        const { advisories, retry, refined } = pending
         // Only the extension can request a retry by explicitly returning the original text.
         if (text === result.text) return retry ? { ...result, dictationRetry: retry } : result
-        return advisories.length ? { ...result, text, dictationAdvisories: advisories } : { ...result, text }
+        // Rule edits and older transforms never opt into carrying the original transcript.
+        return { ...result, text, ...(refined && { dictationOriginal: result.text }),
+          ...(advisories.length && { dictationAdvisories: advisories }) }
       } catch {
         return result
       } finally {
@@ -361,7 +365,7 @@ export async function registerVoice(ctx, config, target) {
   runtime.selected = models.find(item => item.model.id === saved?.model) ?? models.find(item => item.model.id === fallback)
   ctx.on?.('miorin/speech/async', () => true)
   const provider = new VoiceInput(runtime, models, preferences,
-    (signal, advise, retry) => ctx.bail('miorin/speech/transform', signal, advise, retry))
+    (signal, advise, retry, refined) => ctx.bail('miorin/speech/transform', signal, advise, retry, refined))
   ctx.effect(() => {
     const unregister = ctx.speechToText.register(provider)
     for (const model of models) void model.preparation.inspect()
