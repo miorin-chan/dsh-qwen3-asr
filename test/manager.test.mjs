@@ -116,6 +116,76 @@ test('advisories stay with the recording that produced them, including out-of-or
   assert.deepEqual(other, { ...source, text: second.after, dictationAdvisories: [second] })
 })
 
+test('retry tickets stay with their original recordings when transforms finish out of order', async t => {
+  const { ctx, voice } = await fixture(t)
+  const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
+  t.mock.method(voice.active, 'transcribe', async () => source)
+  const first = '0123456789abcdef'.repeat(4), second = 'b'.repeat(64)
+  const started = Promise.withResolvers(), release = Promise.withResolvers()
+  let late
+  ctx.bail = (_, signal, advise, retry) => async text => {
+    late = retry
+    retry(first)
+    advise([{ before: text, after: '先提交' }])
+    started.resolve()
+    await release.promise
+    return text
+  }
+  const pending = voice.transcribe(defaults, t.signal)
+  await started.promise
+  ctx.bail = (_, signal, advise, retry) => text => { retry(second); return text }
+  const other = await voice.transcribe(defaults, t.signal)
+  release.resolve()
+  const result = await pending
+  late(second)
+  assert.deepEqual(other, { ...source, dictationRetry: second })
+  assert.deepEqual(result, { ...source, dictationRetry: first })
+  ctx.bail = (_, signal, advise, retry) => {
+    retry(first)
+    return text => { late(second); return text }
+  }
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
+})
+
+test('retry requires a 64-character lowercase hex string and the exact nonblank original', async t => {
+  const { ctx, voice } = await fixture(t)
+  const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
+  t.mock.method(voice.active, 'transcribe', async () => source)
+  const ticket = 'a'.repeat(64)
+  for (const invalid of [null, 1, [ticket], {}, '', ticket.slice(1), ticket + '0', ticket + '\n', ticket.toUpperCase(), 'g'.repeat(64)]) {
+    ctx.bail = (_, signal, advise, retry) => text => { retry(invalid); return text }
+    assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
+  }
+  const changed = source.text + '。'
+  const pair = { before: source.text, after: changed }
+  ctx.bail = (_, signal, advise, retry) => () => { retry(ticket); advise([pair]); return changed }
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: changed, dictationAdvisories: [pair] })
+  ctx.bail = (_, signal, advise, retry) => text => { retry(ticket); return text + ' ' }
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: source.text + ' ' })
+  ctx.bail = (_, signal, advise, retry) => text => { retry(ticket); return text }
+  for (const text of ['', '  ']) {
+    source.text = text
+    assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source })
+  }
+})
+
+test('transform errors, rejected or invalid replies and the engine timeout cannot produce a retry', async t => {
+  const { ctx, voice } = await fixture(t)
+  const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
+  t.mock.method(voice.active, 'transcribe', async () => source)
+  const timeout = new AbortController()
+  t.mock.method(AbortSignal, 'timeout', () => timeout.signal)
+  const fail = () => { throw Error('extension failed') }
+  for (const edit of [fail, async () => fail(), () => undefined, () => 42, () => '', () => ' ',
+    async () => { timeout.abort(); return source.text }]) {
+    ctx.bail = (_, signal, advise, retry) => () => {
+      retry('a'.repeat(64))
+      return edit()
+    }
+    assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
+  }
+})
+
 test('only bounded before/after pairs are copied and invalid advice cannot discard a valid edit', async t => {
   const { ctx, voice } = await fixture(t)
   const source = { text: '原文', inferenceSeconds: .12, audioSeconds: 2 }
@@ -184,7 +254,8 @@ test('awaits optional text refinement and cancels promptly even when a transform
   assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...raw, text: '原文已整理' })
   const controller = new AbortController()
   const started = Promise.withResolvers()
-  ctx.bail = (_, signal, advise) => () => {
+  ctx.bail = (_, signal, advise, retry) => () => {
+    retry('a'.repeat(64))
     advise([{ before: '原文', after: '新文' }])
     started.resolve(signal)
     return new Promise(() => {})

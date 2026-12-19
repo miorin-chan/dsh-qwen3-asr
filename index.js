@@ -254,12 +254,16 @@ function collectAdvisories(target, items) {
   } catch { /* Ignore malformed advisory data. */ }
 }
 
-// Pin the transform before recognition, but collect advice only while it runs.
+// Pin the transform before recognition. Each recording owns its callbacks and metadata.
 function optionalTransform(run, signal) {
-  let advisories
+  let pending
   try {
     const transform = run(signal, items => {
-      if (advisories && !signal.aborted) collectAdvisories(advisories, items)
+      if (pending && !signal.aborted) collectAdvisories(pending.advisories, items)
+    }, ticket => {
+      if (pending && !signal.aborted && typeof ticket === 'string' && /^[0-9a-f]{64}$/.test(ticket)) {
+        pending.retry = ticket
+      }
     })
     if (typeof transform !== 'function') {
       if (transform?.then) Promise.resolve(transform).catch(() => {})
@@ -267,30 +271,26 @@ function optionalTransform(run, signal) {
     }
     return async result => {
       const stop = AbortSignal.any([signal, AbortSignal.timeout(16000)])
-      advisories = []
+      const aborted = Promise.withResolvers()
+      const cancel = () => aborted.resolve()
+      stop.addEventListener('abort', cancel, { once: true })
+      pending = { advisories: [] }
       try {
-        const text = await transformedText(transform, result.text, stop)
-        if (stop.aborted || text === result.text) return result
+        const output = transform(result.text)
+        const text = typeof output === 'string' ? output : await Promise.race([output, aborted.promise])
+        if (stop.aborted || typeof text !== 'string' || !text.trim()) return result
+        const { advisories, retry } = pending
+        // Only the extension can request a retry by explicitly returning the original text.
+        if (text === result.text) return retry ? { ...result, dictationRetry: retry } : result
         return advisories.length ? { ...result, text, dictationAdvisories: advisories } : { ...result, text }
+      } catch {
+        return result
       } finally {
-        advisories = undefined
+        pending = undefined
+        stop.removeEventListener('abort', cancel)
       }
     }
   } catch { /* Ignore unavailable extensions. */ }
-}
-
-async function transformedText(transform, original, signal) {
-  const aborted = Promise.withResolvers()
-  const cancel = () => aborted.resolve(original)
-  signal.addEventListener('abort', cancel, { once: true })
-  try {
-    const text = await Promise.race([transform(original), aborted.promise])
-    return typeof text === 'string' && text.trim() ? text : original
-  } catch {
-    return original
-  } finally {
-    signal.removeEventListener('abort', cancel)
-  }
 }
 
 // The original identity is a saved DSH preference. Changing a snapshot must
@@ -361,7 +361,7 @@ export async function registerVoice(ctx, config, target) {
   runtime.selected = models.find(item => item.model.id === saved?.model) ?? models.find(item => item.model.id === fallback)
   ctx.on?.('miorin/speech/async', () => true)
   const provider = new VoiceInput(runtime, models, preferences,
-    (signal, advise) => ctx.bail('miorin/speech/transform', signal, advise))
+    (signal, advise, retry) => ctx.bail('miorin/speech/transform', signal, advise, retry))
   ctx.effect(() => {
     const unregister = ctx.speechToText.register(provider)
     for (const model of models) void model.preparation.inspect()
