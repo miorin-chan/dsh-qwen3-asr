@@ -98,6 +98,7 @@ function panel(ui) {
     const tool = (key, Icon, onClick, options) => h(Tooltip, { label: t(key), side: 'top', portal: true },
       h(Button, { variant: 'ghost', size: 'sm', className: 'q3-tool', 'aria-label': t(key),
         disabled: busy, onClick, icon: h(Icon, { size: 16, 'aria-hidden': true }), ...options }))
+    const protectedRuntime = item => item.complete && !item.removable && item.location?.startsWith('runtimeDirectory/')
     function row(item) {
       const { id, phase, active, complete, installed, bytes } = item
       const action = name => () => void refresh({ action: name, id })
@@ -118,7 +119,8 @@ function panel(ui) {
         : phase === 'failed' ? t('failed') : phase === 'cancelled' ? t('cancelled')
         : usable ? t(phase === 'ready' ? 'ready' : 'standby') : complete ? t('unprepared')
         : installed ? t('partial', { size: size(installed) }) : t('missing')
-      const details = [size(bytes), status, item.external && t('external'), hint && t(hint)].filter(Boolean)
+      const details = [size(bytes), status, item.external && t('external'), protectedRuntime(item) && t('runtimeProtected'),
+        hint && t(hint)].filter(Boolean)
       const state = checking ? 'ongoing' : phase === 'failed' ? 'error' : usable ? 'done' : installed ? 'warning' : 'idle'
       const indicator = h(React.Fragment, null, h(StateDot, { state }), active && h(Tag, {
         tone: list.using && usable ? 'success' : 'info',
@@ -154,12 +156,13 @@ function panel(ui) {
       failed && h('p', { className: KNOBS_PREVIEW_CLASS, role: 'alert' }, t(failed)),
       !list && !failed && h('progress', { 'aria-label': t('loading') }),
       list?.models.map(row),
-      list?.using && list.models.some(m => m.active && m.complete && !m.external) && h('p', { className: KNOBS_PREVIEW_CLASS }, t('switchFirst')),
+      list?.using && list.models.some(m => m.active && m.complete && !m.external && !protectedRuntime(m)) &&
+        h('p', { className: KNOBS_PREVIEW_CLASS }, t('switchFirst')),
       confirm && h(Modal, {
         open: true, tone: 'warning', title: t('confirm'), closeLabel: t('cancel'), onClose: close,
         className: 'q3-remove-modal', contentClassName: 'q3-remove-content',
         description: removable ? [t('question', { name: confirm.title, size: size(confirm.installed) }),
-          t('sharedWarning')].join(' ') : t('changed'),
+          t('sharedWarning'), confirm.location].filter(Boolean).join(' ') : t('changed'),
         footer: h(React.Fragment, null,
           h(Button, { variant: 'outline', 'data-modal-autofocus': true, onClick: close }, t('cancel')),
           h(Button, { variant: 'primary', className: 'q3-confirm', disabled: busy || !removable,
