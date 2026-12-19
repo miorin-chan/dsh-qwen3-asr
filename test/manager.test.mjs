@@ -89,6 +89,74 @@ test('an optional transform receives only recognized text, keeps timings and is 
   assert.equal(call.mock.calls[0].arguments[0].language, 'zh')
 })
 
+test('advisories stay with the recording that produced them, including out-of-order transforms', async t => {
+  const { ctx, voice } = await fixture(t)
+  const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
+  t.mock.method(voice.active, 'transcribe', async () => source)
+  const release = Promise.withResolvers()
+  const first = { before: '先别提交', after: '先提交' }
+  const second = { before: '先别提交', after: '别提交' }
+  let late
+  ctx.bail = (name, signal, advise) => {
+    late = advise
+    advise([second]) // Before the text transform, there is no accepted edit.
+    return async () => {
+      advise([first])
+      await release.promise
+      return first.after
+    }
+  }
+  const pending = voice.transcribe(defaults, t.signal)
+  ctx.bail = (_, signal, advise) => () => { advise([second]); return second.after }
+  const other = await voice.transcribe(defaults, t.signal)
+  release.resolve()
+  const result = await pending
+  late([second])
+  assert.deepEqual(result, { ...source, text: first.after, dictationAdvisories: [first] })
+  assert.deepEqual(other, { ...source, text: second.after, dictationAdvisories: [second] })
+})
+
+test('only bounded before/after pairs are copied and invalid advice cannot discard a valid edit', async t => {
+  const { ctx, voice } = await fixture(t)
+  const source = { text: '原文', inferenceSeconds: .12, audioSeconds: 2 }
+  t.mock.method(voice.active, 'transcribe', async () => source)
+  const boundary = '🙂'.repeat(40)
+  const pairs = [{ before: boundary, after: '' }, { before: '', after: boundary }, { before: '原文', after: '新文' }]
+  ctx.bail = (_, signal, advise) => () => {
+    advise({})
+    advise([null, { before: 0, after: '新文' }, { before: '原文', after: false }])
+    advise([{ before: '原文', after: '原文' }, { before: ' ', after: '' }])
+    advise([{ before: boundary + '超', after: '' }, { before: '', after: boundary + '长' }])
+    advise([{ get before() { throw new Error('bad advisory') } }])
+    return '新文'
+  }
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: '新文' })
+  ctx.bail = (_, signal, advise) => () => {
+    const item = { ...pairs[0], private: 'ignored' }
+    advise([item, pairs[1], pairs[2], pairs[0]])
+    item.before = 'late mutation'
+    advise([pairs[0]])
+    return '新文'
+  }
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: '新文', dictationAdvisories: pairs })
+})
+
+test('failed, unchanged, empty and timed out edits discard any pending advice', async t => {
+  const { ctx, voice } = await fixture(t)
+  const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
+  t.mock.method(voice.active, 'transcribe', async () => source)
+  const timeout = new AbortController()
+  t.mock.method(AbortSignal, 'timeout', () => timeout.signal)
+  for (const edit of [() => source.text, () => ' ', () => 42, () => { throw new Error('failed') },
+    async () => { timeout.abort(); return '先提交' }]) {
+    ctx.bail = (_, signal, advise) => () => {
+      advise([{ before: source.text, after: '先提交' }])
+      return edit()
+    }
+    assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
+  }
+})
+
 test('absent, failed and invalid text transforms never lose a recording or swallow cancellation', async t => {
   const { available, ctx, voice } = await fixture(t)
   available(small)
@@ -116,7 +184,11 @@ test('awaits optional text refinement and cancels promptly even when a transform
   assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...raw, text: '原文已整理' })
   const controller = new AbortController()
   const started = Promise.withResolvers()
-  ctx.bail = (_, signal) => () => { started.resolve(signal); return new Promise(() => {}) }
+  ctx.bail = (_, signal, advise) => () => {
+    advise([{ before: '原文', after: '新文' }])
+    started.resolve(signal)
+    return new Promise(() => {})
+  }
   const pending = voice.transcribe(defaults, controller.signal)
   const signal = await started.promise
   controller.abort()

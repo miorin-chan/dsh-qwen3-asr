@@ -240,12 +240,42 @@ class Recognizer {
   }
 }
 
-// Pin the user's choice before recognition. Share only cancellation and text.
-function optionalTransform(run, signal) {
+// Snapshot only the display fragments. A faulty extension must not lose a transcript.
+function collectAdvisories(target, items) {
   try {
-    const value = run(signal)
-    if (!value?.then) return value
-    Promise.resolve(value).catch(() => {})
+    if (target.length >= 3 || !Array.isArray(items)) return
+    const count = Math.min(items.length, 3)
+    for (let i = 0; i < count; i++) {
+      const { before, after } = items[i] ?? {}
+      if (target.length >= 3) return
+      if (typeof before !== 'string' || typeof after !== 'string' || before.length > 80 || after.length > 80) continue
+      if (before !== after && (before.trim() || after.trim())) target.push({ before, after })
+    }
+  } catch { /* Ignore malformed advisory data. */ }
+}
+
+// Pin the transform before recognition, but collect advice only while it runs.
+function optionalTransform(run, signal) {
+  let advisories
+  try {
+    const transform = run(signal, items => {
+      if (advisories && !signal.aborted) collectAdvisories(advisories, items)
+    })
+    if (typeof transform !== 'function') {
+      if (transform?.then) Promise.resolve(transform).catch(() => {})
+      return
+    }
+    return async result => {
+      const stop = AbortSignal.any([signal, AbortSignal.timeout(16000)])
+      advisories = []
+      try {
+        const text = await transformedText(transform, result.text, stop)
+        if (stop.aborted || text === result.text) return result
+        return advisories.length ? { ...result, text, dictationAdvisories: advisories } : { ...result, text }
+      } finally {
+        advisories = undefined
+      }
+    }
   } catch { /* Ignore unavailable extensions. */ }
 }
 
@@ -303,10 +333,10 @@ class VoiceInput {
     const transform = optionalTransform(this.captureTransform, lifetime)
     const result = await this.active.transcribe(input, signal)
     lifetime.throwIfAborted()
-    if (typeof transform !== 'function' || !result.text) return result
-    const text = await transformedText(transform, result.text, AbortSignal.any([lifetime, AbortSignal.timeout(16000)]))
+    if (!transform || !result.text) return result
+    const transcript = await transform(result)
     lifetime.throwIfAborted()
-    return { ...result, text }
+    return transcript
   }
 }
 
@@ -330,7 +360,8 @@ export async function registerVoice(ctx, config, target) {
   const fallback = mlx && !legacy ? 'qwen3-asr-0.6b-8bit' : catalog[0].id
   runtime.selected = models.find(item => item.model.id === saved?.model) ?? models.find(item => item.model.id === fallback)
   ctx.on?.('miorin/speech/async', () => true)
-  const provider = new VoiceInput(runtime, models, preferences, signal => ctx.bail('miorin/speech/transform', signal))
+  const provider = new VoiceInput(runtime, models, preferences,
+    (signal, advise) => ctx.bail('miorin/speech/transform', signal, advise))
   ctx.effect(() => {
     const unregister = ctx.speechToText.register(provider)
     for (const model of models) void model.preparation.inspect()

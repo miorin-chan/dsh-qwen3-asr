@@ -8,3 +8,15 @@
 - [MLX 实机验证](MLX-VERIFICATION.md)记录五款模型的下载、切换、单引擎转写和权重校验。
 - [CPU 跨平台验证](CPU-VERIFICATION.md)记录运行环境、两款 ONNX 模型和长录音的复测方式。
 - [第三方资源](../THIRD-PARTY-NOTICES.md)记录控件和图标的来源及许可。
+
+## 可选的转写后处理接口
+
+千问在每次识别开始时调用 `ctx.bail('miorin/speech/transform', signal, advise)`，固定本次处理函数。
+函数仍只接收本段转写文字，返回 `string | Promise<string>`。没有监听、处理失败、超时或返回空白时保留原文。
+取消识别时终止本次请求。
+
+处理函数可以在返回前调用 `advise(items)`，传入本次修改的 `{ before: string, after: string }[]`。
+千问每批只检查前三项，每次最多保留三对差异，每侧最多 80 个 UTF-16 码元。
+任一侧可为空，超长或无差异的项会跳过。
+只有成功改动文字时，千问才在本次转写结果上附加 `dictationAdvisories` 数组，保留原有文字和计时字段。
+提醒不会混入草稿文字。客户端应在对应结果成功插入后读取可选字段，传输层或客户端不支持该扩展时照常使用文字。
