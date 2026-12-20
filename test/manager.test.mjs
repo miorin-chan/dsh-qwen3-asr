@@ -116,7 +116,7 @@ test('advisories stay with the recording that produced them, including out-of-or
   assert.deepEqual(other, { ...source, text: second.after, dictationAdvisories: [second] })
 })
 
-test('only a marked model edit carries the exact original, with optional advice and no retry', async t => {
+test('a completed pass is distinct from raw or manual speech, and only edits carry the original', async t => {
   const { ctx, voice, records } = await fixture(t)
   const source = Object.freeze({ text: '然后，然后先别提交。\n等我确认。', inferenceSeconds: .12, audioSeconds: 2 })
   t.mock.method(voice.active, 'transcribe', async () => source)
@@ -141,6 +141,10 @@ test('only a marked model edit carries the exact original, with optional advice 
   assert.deepEqual(await voice.transcribe(defaults, t.signal), {
     ...source, text: edited.replace('别', ''), dictationOriginal: source.text, dictationAdvisories: [hint],
   })
+  ctx.bail = () => text => text
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
+  ctx.bail = (_, signal, advise, retry, refined) => text => { refined(); return text }
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, dictationProcessed: true })
   ctx.bail = (_, signal, advise, retry, refined) => text => { refined(); retry(ticket); return text }
   assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, dictationRetry: ticket })
   assert.deepEqual([...records], previous)
@@ -269,13 +273,13 @@ test('only bounded before/after pairs are copied and invalid advice cannot disca
   assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: '新文', dictationAdvisories: pairs })
 })
 
-test('failed, unchanged, empty and timed out edits discard advice and the model marker', async t => {
+test('failed, empty and timed out edits discard advice and the completion marker', async t => {
   const { ctx, voice } = await fixture(t)
   const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
   t.mock.method(voice.active, 'transcribe', async () => source)
   const timeout = new AbortController()
   t.mock.method(AbortSignal, 'timeout', () => timeout.signal)
-  for (const edit of [() => source.text, () => ' ', () => 42, () => { throw new Error('failed') },
+  for (const edit of [() => ' ', () => 42, () => { throw new Error('failed') },
     async () => { throw Error('failed') }, async () => { timeout.abort(); return '先提交' }]) {
     ctx.bail = (_, signal, advise, retry, refined) => () => {
       refined()

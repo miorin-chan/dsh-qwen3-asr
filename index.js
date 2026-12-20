@@ -282,9 +282,12 @@ function optionalTransform(run, signal) {
         const text = typeof output === 'string' ? output : await Promise.race([output, aborted.promise])
         if (stop.aborted || typeof text !== 'string' || !text.trim()) return result
         const { advisories, retry, refined } = pending
-        // Only the extension can request a retry by explicitly returning the original text.
-        if (text === result.text) return retry ? { ...result, dictationRetry: retry } : result
-        // Rule edits and older transforms never opt into carrying the original transcript.
+        // An unchanged, completed pass can still have workspace-specific suggestions.
+        // Raw speech and a pending manual request must never start that pass.
+        if (text === result.text) {
+          if (retry) return { ...result, dictationRetry: retry }
+          return refined ? { ...result, dictationProcessed: true } : result
+        }
         return { ...result, text, ...(refined && { dictationOriginal: result.text }),
           ...(advisories.length && { dictationAdvisories: advisories }) }
       } catch {
