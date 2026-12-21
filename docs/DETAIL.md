@@ -1,16 +1,6 @@
-# 语音输入（Qwen3-ASR）
+千问在运行 DSH 的主机上转写整段录音。常规模型支持中英混说。
+Apple Silicon Mac 默认用 MLX，Intel Mac、Windows 和 Linux 使用 CPU。
 
-停录后，千问在运行 DSH 的主机上转写整段录音，不上传音频。
-常规 Qwen3-ASR 模型都支持中英混说。
+首次使用建议下载 **0.6B**。选好模型后点 **用于语音输入**，再用输入框的麦克风听写。
 
-- **Apple Silicon Mac** 提供五款 MLX 模型。
-  0.6B 和 1.7B 各有 4 位和 8 位版，默认选用 **0.6B 8 位**。
-  已下载的 1.7B 8 位版可直接复用。
-  实验性 **FormalASR** 可能将中文口语改写成书面语。
-- **Intel Mac**、**Windows**（x64 或 ARM64）和 **Linux**（x64 或 ARM64，需 glibc 2.27+）用本机 CPU 运行 ONNX Q8 模型，
-  可选 **0.6B**（默认）或 1.7B。
-
-启用原生「语音输入」和本插件，下载并选好模型后点 **用于语音输入**。
-已在使用千问时，点 **切换** 即可更换模型。
-
-仅下载不会切换语音引擎。停用插件会停止千问推理，保留已下载的模型。
+[模型选择与安装要求](https://github.com/miorin-chan/dsh-qwen3-asr/blob/main/README.zh.md)

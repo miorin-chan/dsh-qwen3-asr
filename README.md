@@ -2,33 +2,21 @@
 
 [中文](README.zh.md) · [Design](DESIGN.md)
 
-Use the DSH recorder to transcribe speech locally on macOS, Windows or Linux.
-When you stop recording, Qwen receives the complete WAV and returns one final transcript.
-Qwen runs on the DSH host, even when you open DSH in a remote browser.
-It sends no audio to a cloud service.
+Use the DSH microphone to transcribe speech locally on macOS, Windows or Linux.
+When you stop recording, Qwen recognizes the complete WAV in one pass and returns the model's words directly.
+A remote browser sends the recording to the DSH host.
+Qwen never forwards audio to a cloud service.
 DSH defaults to 120 seconds and 4 MiB per recording.
-
-| DSH host | Inference | Models |
-| --- | --- | --- |
-| Apple Silicon Mac | MLX Audio on the Apple GPU | Four standard models and experimental FormalASR |
-| Intel Mac, Windows x64 or ARM64, Linux x64 or ARM64 with glibc 2.27+ | sherpa-onnx on the CPU | Two Q8 models |
-
-The plugin selects a runtime and lists only models for that host.
-CPU inference needs no dedicated GPU.
-Setup uses the system `tar.exe` on Windows and `/usr/bin/tar` on Linux.
-The pinned CPU packages require a modern x64 processor (x86-64-v2 or newer) or ARM64.
-Windows also needs the Microsoft Visual C++ runtime for the host architecture.
 
 ## Setup
 
 1. In **Plugins**, enable the built-in **Voice input** and **Voice input (Qwen3-ASR)**.
    If you installed **Voice Modular Improvement Plan**, enable its Qwen entry.
    Open the Qwen plugin page.
-2. Under **Local speech models**, click **Download** next to a model.
+2. Under **Local speech models**, click **Download** next to the recommended **0.6B** model.
    If the files are already on disk but the model shows **Setup needed**, click **Prepare**.
    First-time setup installs Python and the inference library, then downloads the model.
    It needs access to GitHub, PyPI and Hugging Face.
-   Cancelling a download keeps completed files for a retry.
    Downloading alone leaves the current engine unchanged.
 3. To start using Qwen, click **Use for voice input** next to the selected model.
    To select a different model first, click **Choose for Qwen**.
@@ -36,32 +24,42 @@ Windows also needs the Microsoft Visual C++ runtime for the host architecture.
 4. When the model shows **In use for voice input**, click the **Dictate** microphone in the composer.
    Click **Stop and transcribe** when you finish speaking.
 
+Set the language in **Voice input**.
+All standard models support mixed Chinese and English in one recording.
+Leave detection on automatic or choose Mandarin, English, Cantonese, Japanese or Korean.
+DSH lists a single Qwen engine. **Download and prepare** uses the selection on the Qwen plugin page.
+
 ## Choosing a model
 
-All standard Qwen3-ASR models support Chinese and English in the same recording.
-New installations default to 0.6B. Qwen restores the saved selection if it is available on this host.
-Choose a standard model if you want to stay close to the original wording.
-
-| CPU model | Model files | Notes |
+| DSH host | Inference | Model files, excluding the runtime |
 | --- | --- | --- |
-| Qwen3-ASR 0.6B Q8 | 929.5 MB | Recommended default with a smaller download |
-| Qwen3-ASR 1.7B Q8 | 2.31 GB | Uses more memory. Compare on your own recordings |
+| Apple Silicon Mac | MLX Audio on the Apple GPU | 0.6B at 8 or 4 bits (1.01 GB or 712.8 MB), 1.7B at 8 or 4 bits (2.47 GB or 1.61 GB) |
+| Intel Mac, Windows or Linux | sherpa-onnx on the CPU | 0.6B Q8 (929.5 MB), 1.7B Q8 (2.31 GB) |
 
-| MLX model | Model files | Notes |
-| --- | --- | --- |
-| Qwen3-ASR 0.6B 8-bit | 1.01 GB | Recommended default for new installations. Balances transcription speed, accuracy and memory use |
-| Qwen3-ASR 0.6B 4-bit | 712.8 MB | Smallest option |
-| Qwen3-ASR 1.7B 8-bit | 2.47 GB | Original model, reused in place when present |
-| Qwen3-ASR 1.7B 4-bit | 1.61 GB | Smaller 1.7B download |
-| FormalASR 0.6B BF16 | 1.58 GB | Experimental model that may rephrase spoken Chinese into written Chinese |
+Start with 0.6B (8-bit on MLX). Choose 4-bit to save disk space or try 1.7B if you have more memory.
+Qwen restores your profile's choice when available on this host.
+With no saved choice, it can reuse an existing original MLX 1.7B 8-bit model.
 
-File sizes exclude the shared runtime.
+MLX also offers **FormalASR 0.6B BF16** (1.58 GB), an experimental Chinese-only recognizer.
+The model itself may rephrase speech into written Chinese.
+Choose standard Qwen3-ASR to stay close to the original wording.
 
-DSH lists a single Qwen engine. Its **Download and prepare** button
-in the built-in **Voice input** settings uses the model selected on the Qwen plugin page.
-The plugin keeps one Python worker warm across recordings.
-After a restart, the first recording loads the model.
-Switching waits for the current transcription to finish and saves the new choice only after a successful warmup.
+Windows and Linux support x64 (x86-64-v2 or newer) and ARM64.
+Windows needs the system `tar.exe` and the Microsoft Visual C++ runtime for the host architecture.
+Linux needs glibc 2.27+ and `/usr/bin/tar`.
+
+## Setup status and switching
+
+- The panel shows the backend and runtime status above the models.
+  Click **Prepare** to check or install missing dependencies.
+  If you set `pythonPath`, check that interpreter and its inference library.
+  Qwen leaves your environment untouched.
+- Cancelling a download keeps completed files for a retry.
+  Click **Refresh** if progress stops updating.
+  Downloading another model leaves the current transcription running.
+- One Python worker stays warm across recordings.
+  The first recording after a restart loads the model.
+  Switching waits for the current transcription and saves the new choice only after a successful warmup.
 
 ## Local files and disabling Qwen
 
@@ -93,7 +91,7 @@ Downloaded files stay on disk. You can still choose SenseVoice or cloud recognit
 | `modelDirectory` | unset | Absolute override for the original MLX 1.7B 8-bit model only. External folders cannot be deleted |
 | `cpuOnly` | `false` | Set to `true` on Apple Silicon to use the CPU models instead of MLX |
 | `maxNewTokens` | `2048` | Maximum output tokens per recording |
-| `hotwords` | empty | Comma-separated prompt hints. Experimental and may leak into the transcript |
+| `hotwords` | empty | Optional comma-separated hints for local recognition. The model may repeat these words even if they were never spoken |
 
 Managed Python uses `venv/bin/python` for MLX, `venv-onnx/bin/python` for CPU on Unix
 and `venv-onnx/Scripts/python.exe` on Windows.
@@ -105,7 +103,7 @@ DSH saves the model choice in the current profile.
 Qwen3-ASR accepts `auto`, `zh`, `en`, `yue`, `ja` and `ko`.
 FormalASR uses Chinese for both `auto` and `zh`.
 
-The `qwen3_asr_models` tool lists local models and download progress.
+The `qwen3_asr_models` tool lists local models, runtime status and download progress.
 The tool needs full access to prepare a model, cancel a download, select a model or enable Qwen for voice input.
 Deletion is available only on the plugin page.
 

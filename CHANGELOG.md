@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Return the native DSH transcript directly.
+  Remove optional text processing and private result fields.
+- Show runtime status separately from model downloads, put the recommended model first
+  and retry interrupted progress reads.
+- Allow a running model to recover missing shared files.
+  Recheck the environment after a failed worker launch.
+
 ## 0.1.2 — 2026-12-19
 
 - Share verified Qwen model files within a `DSH_HOME`
