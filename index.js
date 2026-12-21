@@ -38,6 +38,7 @@ class Runtime {
     this.python = config.pythonPath ?? join(this.directory, target.venv, ...target.python)
     if (!isAbsolute(this.python)) throw new Error('Qwen3-ASR pythonPath must be an absolute path')
     this.managed = config.pythonPath == null
+    this.status = 'unchecked'
     this.store = new ModelStore({
       runtimeDirectory: this.directory, modelDirectory: config.modelDirectory,
       dataRoot: config.dataRoot ?? (config.runtimeDirectory == null ? undefined : null),
@@ -46,17 +47,27 @@ class Runtime {
     this.tail = Promise.resolve()
   }
 
-  async check() {
-    this.probe ??= runtimeReady(this.target, this.python, this.lifetime.signal)
-    const available = await this.probe
-    if (!available) this.probe = undefined
-    return available
+  check() {
+    if (this.status === 'ready') return true
+    return this.probe ?? this.track('checking', runtimeReady(this.target, this.python, this.lifetime.signal))
   }
 
   async install(signal) {
     if (!this.managed) throw new Error(`The configured pythonPath cannot run Qwen3-ASR with ${this.target.backend}`)
-    await installRuntime(this.target, this.directory, this.python, signal)
-    this.probe = Promise.resolve(true)
+    await this.track('installing', installRuntime(this.target, this.directory, this.python, signal).then(() => true))
+  }
+
+  async track(status, probe) {
+    this.status = status
+    this.probe = probe
+    try {
+      const available = await probe
+      if (available) this.status = 'ready'
+      return available
+    } finally {
+      this.probe = undefined
+      if (this.status !== 'ready') this.status = this.managed ? 'required' : 'invalidPython'
+    }
   }
 
   run(provider, signal, operation) {
@@ -79,6 +90,7 @@ class Runtime {
           setup.set({ phase: 'ready' })
         } catch (error) {
           await provider.worker.stop()
+          if (!signal.aborted) this.status = 'unchecked'
           setup.set(signal.aborted ? { phase: 'standby' } : { phase: 'failed', message: error.message })
           throw error
         } finally {
@@ -121,7 +133,8 @@ class Preparation {
     if (downloadSource !== undefined && downloadSource !== SOURCE) throw new Error('Unknown model download source')
     const { runtime, removing } = this.provider
     if (removing || runtime.lifetime.signal.aborted) throw new Error('Model unavailable')
-    if (this.downloading || ['ready', 'waking'].includes(this.state.phase)) return
+    // A warm worker can outlive shared files removed by another installation.
+    if (this.downloading || this.state.phase === 'waking') return
     if (runtime.installing && runtime.installing !== this) throw new Error('Another model is being prepared')
     runtime.installing = this
     this.downloading = true
@@ -192,6 +205,7 @@ class Recognizer {
       pythonPath: runtime.python, modelDirectory: () => runtime.store.directory(model), maxNewTokens: config.maxNewTokens ?? 2048,
       onExit: (error) => {
         if (this.preparation.snapshot().phase !== 'ready') return
+        if (error) runtime.status = 'unchecked'
         this.preparation.set(error ? { phase: 'failed', message: error.message } : { phase: 'standby' })
       },
     })

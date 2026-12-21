@@ -41,7 +41,7 @@ export function createManager(speech, voice) {
     const files = await Promise.all(models.map(item => store.inspect(item.model).catch(() => null)))
     const using = selected()
     return {
-      backend: runtime.target.backend, using, busy: !!runtime.installing || !!mutation,
+      backend: runtime.target.backend, runtime: runtime.status, using, busy: !!runtime.installing || !!mutation,
       models: models.map((item, index) => {
         const { id, name, bytes } = item.model
         const file = files[index]
@@ -147,7 +147,7 @@ export function registerManager(ctx, voice) {
   ctx.inject(['tools', 'sandboxPolicy'], child => {
     child.effect(() => child.tools.register({
       name: 'qwen3_asr_models',
-      description: 'List local voice models and download progress. Full access is required to prepare, cancel, select or use Qwen for voice input. Deletion requires confirmation in the plugin page.',
+      description: 'List local speech models, runtime status and download progress. Full access is required to prepare, cancel, select or use Qwen for voice input. Deletion requires confirmation in the plugin page.',
       parameters: {
         type: 'object', required: ['action'], additionalProperties: false,
         properties: {

@@ -59,6 +59,7 @@ async function exerciseController(t, fixtures, cpuOnly) {
     break
   }
   const audioBase64 = (await readFile(join(fixtures, 'canonical/brief.wav'))).toString('base64')
+  assert.equal((await (await fetch()).json()).runtime, 'ready')
   await assert.rejects(controller.transcribe({ audioBase64: 'Zm9v' }, signal))
   const transcript = await controller.transcribe({ audioBase64 }, signal)
   assert.deepEqual(Object.keys(transcript).sort(), ['audioSeconds', 'inferenceSeconds', 'text'])

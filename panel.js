@@ -5,10 +5,15 @@ import { labels } from './labels.js'
 const ns = 'dsh-qwen3-asr'
 const bundle = '@miorin/dsh-qwen3-asr'
 const slot = 'plugins.bundle.config'
+const hints = {
+  'qwen3-asr-0.6b-8bit': 'recommended', 'qwen3-asr-0.6b-onnx': 'recommended',
+  'qwen3-asr-0.6b-4bit': 'light', 'qwen3-asr-formal-0.6b': 'formal',
+}
 const styles = `
 .q3-models .knobs-head,.q3-models .knobs-control{flex-wrap:wrap}
 [data-dsh-aggregate-member] .q3-models .knobs-heading{display:none}
 .q3-models .q3-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.q3-models .q3-status{margin:4px 0;overflow-wrap:anywhere}
 .q3-models .q3-tool{width:28px;padding:0}
 .q3-models .q3-path{overflow-wrap:anywhere;user-select:text}
 .q3-models progress{display:block;max-width:100%;width:240px;height:6px;margin-top:4px;accent-color:var(--dsw-alias-brand-primary)}
@@ -29,6 +34,7 @@ function panel(ui) {
   function Models({ t }) {
     const [list, setList] = useState()
     const [failed, setFailed] = useState()
+    const [readFailures, setReadFailures] = useState(0)
     const [pending, setPending] = useState()
     const [confirm, setConfirm] = useState()
     const current = useRef()
@@ -39,8 +45,9 @@ function panel(ui) {
       current.current?.controller.abort()
       const controller = new AbortController()
       current.current = { controller, writing: !!body }
-      setFailed(undefined)
       if (body) {
+        setFailed(undefined)
+        setReadFailures(0)
         setConfirm(undefined)
         setPending(body)
       }
@@ -49,7 +56,7 @@ function panel(ui) {
         // A switch can queue behind a 180 s transcription and a 120 s warmup.
         // The host continues after a transport timeout. Recheck without resubmitting.
         const switching = body?.action === 'select'
-        const timeout = AbortSignal.timeout(switching ? 330000 : 150000)
+        const timeout = AbortSignal.timeout(switching ? 330000 : body ? 150000 : 15000)
         const response = await fetch(url, {
           ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
           cache: 'no-store', signal: AbortSignal.any([controller.signal, timeout]),
@@ -61,18 +68,23 @@ function panel(ui) {
         const data = await response.json()
         if (controller.signal.aborted) return
         if (response.ok && Array.isArray(data.models)) {
+          setFailed(undefined)
+          setReadFailures(0)
           setList(data)
           if (checkingSelection.current && !data.busy) {
             if (!data.models.some(item => item.active && item.id === checkingSelection.current)) setFailed('changed')
             checkingSelection.current = undefined
           }
         } else {
+          if (!body) throw new Error('Model catalog unavailable')
           if (data.catalog) setList(data.catalog)
           const reason = ['busy', 'protected', 'changed'].includes(data.error) ? data.error : data.error === 'prepare' ? 'unprepared' : 'failed'
           setFailed(reason)
         }
       } catch {
-        if (!controller.signal.aborted) setFailed(body ? 'failed' : 'unavailable')
+        if (controller.signal.aborted) return
+        if (!body && list) setReadFailures(count => count + 1)
+        else setFailed(body ? 'failed' : 'unavailable')
       } finally {
         if (!controller.signal.aborted) {
           current.current = undefined
@@ -85,17 +97,20 @@ function panel(ui) {
       return () => current.current?.controller.abort()
     }, [])
     useEffect(() => {
-      if (!list || pending || failed) return
+      if (!list || pending || readFailures > 3) return
       const watching = list.busy || list.models.some(m => ['checking', 'waking', 'loading', 'cancelling'].includes(m.phase))
       if (!watching) return
-      const timer = setTimeout(() => void refresh(), 550)
+      // Retry only catalog reads. Never repeat a write after a transport failure.
+      const timer = setTimeout(() => void refresh(), 550 * 2 ** readFailures)
       return () => clearTimeout(timer)
-    }, [list, pending, failed])
+    }, [list, pending, readFailures])
     const busy = !!pending || !!list?.busy
     const button = (key, onClick, options) => h(Button, {
       variant: 'outline', size: 'sm', disabled: busy, onClick, ...options,
     }, t(key))
-    const tool = (key, Icon, onClick, options) => h(Tooltip, { label: t(key), side: 'top', portal: true },
+    const tool = (key, Icon, onClick, options) => !Icon
+      ? button(key, onClick, { ...options, className: key === 'remove' ? KNOBS_DANGER_CLASS : undefined })
+      : h(Tooltip, { label: t(key), side: 'top', portal: true },
       h(Button, { variant: 'ghost', size: 'sm', className: 'q3-tool', 'aria-label': t(key),
         disabled: busy, onClick, icon: h(Icon, { size: 16, 'aria-hidden': true }), ...options }))
     const protectedRuntime = item => item.complete && !item.removable && item.location?.startsWith('runtimeDirectory/')
@@ -105,10 +120,7 @@ function panel(ui) {
       const usable = complete && ['standby', 'ready', 'waking'].includes(phase)
       const checking = ['checking', 'waking', 'loading', 'cancelling', 'removing'].includes(phase) || item.preparing || pending?.id === id
       const cancelling = phase === 'cancelling' || pending?.action === 'cancel' && pending.id === id
-      const hint = ({
-        'qwen3-asr-0.6b-8bit': 'recommended', 'qwen3-asr-0.6b-onnx': 'recommended',
-        'qwen3-asr-0.6b-4bit': 'light', 'qwen3-asr-formal-0.6b': 'formal',
-      })[id]
+      const hint = hints[id]
       const title = item.name.replace(' (MLX, ', ' · ').replace(' (ONNX, CPU, ', ' · CPU · ').replace(', experimental', '').replace(')', '')
       const measured = phase === 'downloading' && item.total && item.completed < item.total
       const progress = measured ? Math.min(.999, (installed + item.completed) / bytes) : undefined
@@ -119,7 +131,9 @@ function panel(ui) {
         : phase === 'failed' ? t('failed') : phase === 'cancelled' ? t('cancelled')
         : usable ? t(phase === 'ready' ? 'ready' : 'standby') : complete ? t('unprepared')
         : installed ? t('partial', { size: size(installed) }) : t('missing')
-      const details = [size(bytes), status, item.external && t('external'), protectedRuntime(item) && t('runtimeProtected'),
+      const retained = installed && !complete && (phase === 'cancelled' || phase === 'failed')
+      const details = [size(bytes), status, retained && t('partial', { size: size(installed) }),
+        item.external && t('external'), protectedRuntime(item) && t('runtimeProtected'),
         hint && t(hint)].filter(Boolean)
       const state = checking ? 'ongoing' : phase === 'failed' ? 'error' : usable ? 'done' : installed ? 'warning' : 'idle'
       const indicator = h(React.Fragment, null, h(StateDot, { state }), active && h(Tag, {
@@ -128,7 +142,7 @@ function panel(ui) {
       const main = item.preparing
         ? button(phase === 'downloading' ? 'stop' : 'cancel', action('cancel'), { disabled: !!pending || cancelling })
         : !usable ? button(complete ? 'prepare' : 'download', action('prepare'), {
-            disabled: busy || checking, icon: !complete ? h(IconDownloadOutlineRegular, { size: 16, 'aria-hidden': true }) : undefined,
+            disabled: busy || checking, icon: !complete && IconDownloadOutlineRegular ? h(IconDownloadOutlineRegular, { size: 16, 'aria-hidden': true }) : undefined,
           })
         : !active ? button(list.using ? 'select' : 'choose', action('select'))
         : !list.using ? button('use', action('use'), { variant: 'primary' }) : null
@@ -146,18 +160,23 @@ function panel(ui) {
     const close = () => setConfirm(undefined)
     const removable = confirm && list.models.some(m => m.id === confirm.id && m.installed === confirm.installed && m.location === confirm.location && m.removable)
     const unsupported = list?.backend === 'unsupported'
+    const summaryLine = (text, role) => h('p', { className: `q3-status ${KNOBS_PREVIEW_CLASS}`, role }, text)
+    // Keep the recommended small model first without moving rows as selections change.
+    const recommended = item => Number(hints[item.id] === 'recommended')
+    const rows = list?.models.slice().sort((a, b) => recommended(b) - recommended(a))
     const summary = h('div', { className: `q3-summary ${KNOBS_PREVIEW_CLASS}` },
       list && !unsupported && t('stored', { size: size(list.models.reduce((sum, model) => sum + model.installed, 0)) }),
       tool('refresh', IconRefreshOutlineRegular, () => void refresh(), { disabled: !!pending }))
     return h(KnobsPanel, { scope: ns, className: 'q3-models', role: 'region', 'aria-label': t('title'),
       heading: t('title'), headingAction: summary, keepHeadingInAggregate: true, styles },
-      list && h('p', { className: KNOBS_PREVIEW_CLASS }, t(unsupported ? 'unsupported' : list.backend === 'onnx' ? 'cpuTip' : 'tip')),
-      list && !unsupported && !list.using && h('p', { className: KNOBS_PREVIEW_CLASS, role: 'status' }, t('other')),
-      failed && h('p', { className: KNOBS_PREVIEW_CLASS, role: 'alert' }, t(failed)),
+      unsupported && summaryLine(t('unsupported')),
+      list && !unsupported && summaryLine(`${t(list.backend === 'onnx' ? 'cpuTip' : 'tip')} · ${t(`runtime_${list.runtime}`)}`, 'status'),
+      list && !unsupported && !list.using && summaryLine(t('other')),
+      readFailures > 0 ? summaryLine(t('stale'), 'alert') : failed && summaryLine(t(failed), 'alert'),
       !list && !failed && h('progress', { 'aria-label': t('loading') }),
-      list?.models.map(row),
+      rows?.map(row),
       list?.using && list.models.some(m => m.active && m.complete && !m.external && !protectedRuntime(m)) &&
-        h('p', { className: KNOBS_PREVIEW_CLASS }, t('switchFirst')),
+        summaryLine(t('switchFirst')),
       confirm && h(Modal, {
         open: true, tone: 'warning', title: t('confirm'), closeLabel: t('cancel'), onClose: close,
         className: 'q3-remove-modal', contentClassName: 'q3-remove-content',
@@ -180,8 +199,7 @@ export function apply(ctx) {
   const available = names => names.every(name => ui?.[name])
   ctx.inject(['slots', 'locale'], function registerModelSettings(ctx) {
     ctx.effect(() => ctx.locale.register(ns, labels))
-    const components = ['Button', 'Modal', 'Tag', 'StateDot', 'Tooltip',
-      'IconDownloadOutlineRegular', 'IconRefreshOutlineRegular', 'IconTrashOutlineRegular']
+    const components = ['Button', 'Modal', 'Tag', 'StateDot', 'Tooltip']
     const view = available(components) ? panel(ui) : undefined
     ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: bundle, locale: ns },
       view ?? (props => props.view === 'page' ? React.createElement('p', { role: 'alert' }, props.t('incompatible')) : null)))

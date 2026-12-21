@@ -95,6 +95,9 @@ test('all manager locales translate the same actions, status messages and named 
     assert.doesNotMatch(meta.description, /1\.7B/)
     assert.match(entries.cpuTip, /ONNX/)
     assert.doesNotMatch(entries.cpuTip, /MLX/)
+    for (const status of ['unchecked', 'checking', 'required', 'invalidPython', 'installing', 'ready']) {
+      assert.ok(entries[`runtime_${status}`], `${locale}: ${status}`)
+    }
     assert.match(entries.unsupported, /Windows/)
     assert.match(entries.unsupported, /2\.27/)
     const detail = await readFile(new URL('../' + meta.detail, import.meta.url), 'utf8')

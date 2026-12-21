@@ -135,9 +135,11 @@ test('switch waits for ongoing inference, and failed warmup leaves the previous 
   assert.equal((await switchModel).using, false)
   assert.equal(voice.active.model, tiny)
   assert.equal(runtime.current.model, tiny)
+  runtime.status = 'ready'
   recognizer(other).worker.ensureStarted.mock.mockImplementation(async () => { throw new Error('Load failed') })
   const failed = await request({ action: 'select', id: other.id }, 409)
   assert.equal(failed.error, 'failed')
+  assert.equal(failed.catalog.runtime, 'unchecked')
   assert.equal(failed.catalog.models.find(m => m.id === other.id).phase, 'failed')
   assert.equal(voice.active.model, tiny)
   assert.equal(records.get('voice').model, tiny.id)
@@ -181,6 +183,22 @@ test('downloading another model does not interrupt, replace or notify the select
   assert.equal(voice.active.model, small)
   assert.equal(runtime.current.model, small)
   assert.equal(listener.mock.callCount(), 0)
+})
+
+test('a warm model can download files removed by another installation', async t => {
+  const { voice, runtime, available, installed, request } = await fixture(t)
+  available(small)
+  const body = { action: 'prepare', id: small.id }
+  await request(body)
+  await voice.active.inspect()
+  assert.equal(voice.preparation.snapshot().phase, 'ready')
+  installed.delete(small)
+  assert.equal((await request()).models.find(m => m.active).complete, false)
+  t.mock.method(runtime.store, 'download', async model => installed.add(model))
+  await request(body)
+  await voice.active.inspect()
+  assert.equal((await request()).models.find(m => m.active).complete, true)
+  assert.equal(voice.preparation.snapshot().phase, 'ready')
 })
 
 test('rechecks the DSH choice just before deleting files', async t => {
