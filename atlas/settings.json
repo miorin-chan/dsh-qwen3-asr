@@ -5,6 +5,7 @@
     {
       "id": "detail",
       "control": "detail",
+      "group": "@miorin/dsh-atlas-profile#voice",
       "title": {
         "de": "Spracheingabe (Qwen3-ASR)",
         "en": "Voice input (Qwen3-ASR)",
