@@ -7,6 +7,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      '@miorin/local-model-cache':
+        specifier: link:../../packages/local-model-cache
+        version: link:../../packages/local-model-cache
     devDependencies:
       '@deepseek-ai/dsh-client-ui-primitives':
         specifier: 0.3.0-rc.4

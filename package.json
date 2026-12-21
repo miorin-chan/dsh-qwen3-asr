@@ -45,6 +45,9 @@
     "check": "node build.mjs --check && node --check client.js && node --test",
     "test": "npm run build && npm run check"
   },
+  "dependencies": {
+    "@miorin/local-model-cache": "link:../../packages/local-model-cache"
+  },
   "devDependencies": {
     "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.4",
     "@miorin/dsh-plugin-knobs-ui": "0.1.1",

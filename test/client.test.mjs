@@ -31,7 +31,7 @@ test('the packaged Web module uses the shell controls and never ships a second f
   const { manifest, code } = await browserModule()
   assert.ok(manifest.dsh.client.inject.includes(primitives))
   assert.ok(manifest.devDependencies[primitives])
-  assert.equal(manifest.dependencies, undefined)
+  assert.deepEqual(Object.keys(manifest.dependencies ?? {}), ['@miorin/local-model-cache'])
   const externals = new Set(Array.from(code.matchAll(/\brequire\("([^"]+)"\)/g), hit => hit[1]))
   assert.deepEqual(externals, new Set(['react', 'react/jsx-runtime', primitives]))
   assert.doesNotMatch(code, /node:fs|node:child_process|@deepseek-ai\/[^"\s]+\/src\/|node_modules\/(react|@deepseek-ai)\//)

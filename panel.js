@@ -123,10 +123,10 @@ function panel(ui) {
       const hint = hints[id]
       const title = item.name.replace(' (MLX, ', ' · ').replace(' (ONNX, CPU, ', ' · CPU · ').replace(', experimental', '').replace(')', '')
       const measured = phase === 'downloading' && item.total && item.completed < item.total
-      const progress = measured ? Math.min(.999, (installed + item.completed) / bytes) : undefined
+      const progress = measured ? Math.min(.999, item.completed / item.total) : undefined
       const status = phase === 'removing' || pending?.action === 'remove' && pending.id === id ? t('removing')
         : cancelling ? t('cancelling')
-        : measured ? `${Math.floor(progress * 100)}% · ${size(installed + item.completed)}`
+        : measured ? `${Math.floor(progress * 100)}% · ${size(item.completed)}`
         : checking ? t(phase === 'loading' || phase === 'waking' || pending?.action === 'select' ? 'loading' : 'preparing')
         : phase === 'failed' ? t('failed') : phase === 'cancelled' ? t('cancelled')
         : usable ? t(phase === 'ready' ? 'ready' : 'standby') : complete ? t('unprepared')

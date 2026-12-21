@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, open, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { test } from 'node:test'
 import { MLX_MODELS, ONNX_MODELS, ModelStore } from '../models.js'
 
@@ -18,10 +18,10 @@ const content = Buffer.from(`{
 const empty = { complete: false, bytes: 0, removable: false }
 
 async function fixture(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'qwen-store-test-'))
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'qwen-store-test-')))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const runtimeDirectory = join(dir, 'runtime')
-  const store = new ModelStore({ runtimeDirectory, dataRoot: null })
+  const store = new ModelStore({ runtimeDirectory, dataRoot: null, retries: 0 })
   const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('No network expected') })
   return { dir, runtimeDirectory, store, fetch }
 }
@@ -58,38 +58,30 @@ test('CPU snapshots use flat local names, pinned nested tokenizer sources and di
       assert.equal(model.sources[name], tokenizer ? `tokenizer/${name}` : name)
       if (tokenizer) assert.equal(model.sha256[name], legacy.sha256[name])
     }
+    await store.inspect(model)
     const [name, size] = model.files[0]
     fetch.mock.mockImplementation(async url => {
       assert.equal(url, `https://huggingface.co/${model.repo}/resolve/${model.revision}/tokenizer/${name}`)
       return new Response(Buffer.alloc(size))
     })
-    await assert.rejects(store.download(model, t.signal), /merges.txt checksum mismatch/)
+    await assert.rejects(store.download(model, t.signal), { code: 'integrity' })
     assert.deepEqual(await readdir(store.directory(model)), [])
   }
   assert.notEqual(ONNX_MODELS[0].sha256['decoder.q8a4g4.onnx.data'], ONNX_MODELS[1].sha256['decoder.q8a4g4.onnx.data'])
 })
 
-test('inspection is read-only and the legacy path is reused without touching a complete snapshot', async (t) => {
+test('inspection is read-only and never creates directories for missing models', async (t) => {
   const { store, runtimeDirectory, dir, fetch } = await fixture(t)
-  const folder = store.directory(legacy)
-  assert.equal(folder, join(runtimeDirectory, 'model'))
-  for (const model of [...MLX_MODELS.slice(1), ...ONNX_MODELS]) assert.equal(store.directory(model), join(runtimeDirectory, 'models', model.id))
   assert.deepEqual(await store.inspect(legacy), empty)
+  assert.ok(store.directory(legacy).startsWith(join(runtimeDirectory, 'models', legacy.id) + sep))
   await store.remove(small)
   assert.deepEqual(await readdir(dir), [])
-  await mkdir(folder, { recursive: true })
-  // Sparse fixtures exercise the cheap legacy size probe, without real weights or network access.
-  for (const [name, size] of legacy.files) {
-    const file = await open(join(folder, name), 'wx')
-    try { await file.truncate(size) } finally { await file.close() }
-  }
-  assert.deepEqual(await store.inspect(legacy), { complete: true, bytes: legacy.bytes, removable: true })
-  await store.download(legacy, t.signal)
   assert.equal(fetch.mock.callCount(), 0)
 })
 
-test('partial downloads retain verified files across attempts, with per-file progress and exact removal', async (t) => {
+test('partial downloads retain verified files across attempts, report overall progress and remove cleanly', async (t) => {
   const { store, fetch } = await fixture(t)
+  await store.inspect(small)
   const folder = store.directory(small)
   const prefix = `https://huggingface.co/${small.repo}/resolve/${small.revision}/`
   const events = []
@@ -97,22 +89,22 @@ test('partial downloads retain verified files across attempts, with per-file pro
     if (url === prefix + resource) return new Response(content)
     return new Response('Unavailable', { status: 503 })
   })
-  await assert.rejects(store.download(small, t.signal, event => events.push(event)), /HTTP 503/)
-  assert.deepEqual(events.slice(0, 2), [
-    { resource, completedBytes: 0, totalBytes: content.length },
-    { resource, completedBytes: content.length, totalBytes: content.length },
-  ])
+  await assert.rejects(store.download(small, t.signal, event => events.push(event)), { code: 'http', status: 503 })
+  assert.ok(events.length >= 1)
+  assert.equal(events[0].resource, resource)
+  assert.equal(events[0].totalBytes, small.bytes)
   assert.deepEqual(await readdir(folder), [resource])
   assert.deepEqual(await store.inspect(small), { complete: false, bytes: content.length, removable: true })
-  await assert.rejects(store.download(small, t.signal), /HTTP 503/)
+  await assert.rejects(store.download(small, t.signal), { code: 'http', status: 503 })
   assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [resource, 'chat_template.json', 'chat_template.json'].map(name => prefix + name))
+  await store.inspect(legacy)
   const neighbor = store.directory(legacy)
-  await mkdir(neighbor)
+  await mkdir(neighbor, { recursive: true })
   await writeFile(join(neighbor, resource), content)
   await writeFile(join(folder, 'my-notes'), 'mine')
   await writeFile(join(folder, 'other.part'), 'unmanaged')
   const guard = t.mock.fn()
-  await store.remove(small, guard)
+  await store.remove(small, guard, content.length)
   assert.equal(guard.mock.callCount(), 1)
   assert.deepEqual((await readdir(folder)).sort(), ['my-notes', 'other.part'])
   assert.deepEqual(await readFile(join(neighbor, resource)), content)
@@ -121,6 +113,7 @@ test('partial downloads retain verified files across attempts, with per-file pro
 
 test('guard rejection or any later conflicting file prevents the entire removal', async (t) => {
   const { store } = await fixture(t)
+  await store.inspect(small)
   const folder = store.directory(small)
   await mkdir(folder, { recursive: true })
   await writeFile(join(folder, resource), content)
@@ -128,10 +121,10 @@ test('guard rejection or any later conflicting file prevents the entire removal'
   await assert.rejects(store.remove(small, guard), /Model in use/)
   assert.deepEqual(await readFile(join(folder, resource)), content)
   await writeFile(join(folder, 'config.json'), 'unmanaged')
-  assert.deepEqual(await store.inspect(small), { complete: false, bytes: content.length + 9, removable: true })
-  await assert.rejects(store.remove(small, guard), /unexpected Qwen3-ASR model file/)
+  assert.deepEqual(await store.inspect(small), { complete: false, bytes: content.length + 9, removable: false })
+  await assert.rejects(store.remove(small, guard), { code: 'conflict' })
   await writeFile(join(folder, 'config.json'), Buffer.alloc(7_187))
-  await assert.rejects(store.remove(small, guard), /config.json checksum mismatch/)
+  await assert.rejects(store.remove(small, guard), { code: 'conflict' })
   assert.equal(guard.mock.callCount(), 1)
   assert.deepEqual(await readFile(join(folder, resource)), content)
   assert.deepEqual(await readFile(join(folder, 'config.json')), Buffer.alloc(7_187))
@@ -139,59 +132,72 @@ test('guard rejection or any later conflicting file prevents the entire removal'
 
 test('rejects unexpected lengths and hashes and never publishes partial data', async (t) => {
   const { store, fetch } = await fixture(t)
-  for (const [body, reason] of [[content.subarray(1), /unexpected size/], [Buffer.alloc(143), /exceeds/],
-    [Buffer.alloc(142), /checksum mismatch/]]) {
+  await store.inspect(small)
+  for (const [body, code] of [[content.subarray(1), 'network'], [Buffer.alloc(143), 'integrity'],
+    [Buffer.alloc(142), 'integrity']]) {
     fetch.mock.mockImplementation(async () => new Response(body))
-    await assert.rejects(store.download(small, t.signal), reason)
+    await assert.rejects(store.download(small, t.signal), { code })
     assert.deepEqual(await readdir(store.directory(small)), [])
+    await store.remove(small)
   }
 })
 
-test('cancelled streaming removes its own staging file and preserves unrelated partial files', async (t) => {
+test('cancelled mid-file streaming retains partial bytes for HTTP range resume and protects unrelated files', { timeout: 5000 }, async (t) => {
   const { store, fetch } = await fixture(t)
-  const controller = new AbortController()
+  await store.inspect(small)
   const folder = store.directory(small)
   await mkdir(folder, { recursive: true })
   await writeFile(join(folder, 'someone.part'), 'other')
-  fetch.mock.mockImplementation(async () => new Response(new ReadableStream({
+  const controller = new AbortController()
+  fetch.mock.mockImplementation(async (_url, init) => new Response(new ReadableStream({
     start(stream) {
-      stream.enqueue(content.subarray(0, 6))
-      setTimeout(() => controller.abort(), 20)
+      stream.enqueue(content.subarray(0, 10))
+      init?.signal?.addEventListener('abort', () => stream.error(init.signal.reason), { once: true })
     },
-  })))
-  await assert.rejects(store.download(small, controller.signal), { name: 'AbortError' })
+  }), { headers: { 'content-length': String(content.length) } }))
+  const task = store.download(small, controller.signal, event => {
+    if (event.completedBytes >= 10) controller.abort()
+  })
+  await assert.rejects(task, { name: 'AbortError' })
   assert.deepEqual(await readdir(folder), ['someone.part'])
-  assert.deepEqual(await store.inspect(small), empty)
+  assert.deepEqual(await store.inspect(small), { complete: false, bytes: 10, removable: true })
+  const ranges = []
+  fetch.mock.mockImplementation(async (url, init) => {
+    ranges.push(new Headers(init?.headers).get('range'))
+    if (url.endsWith(resource)) {
+      return new Response(content.subarray(10), {
+        status: 206,
+        headers: { 'content-range': `bytes 10-${content.length - 1}/${content.length}` },
+      })
+    }
+    return new Response(null, { status: 503 })
+  })
+  await assert.rejects(store.download(small, t.signal), { code: 'http', status: 503 })
+  assert.equal(ranges[0], 'bytes=10-')
+  assert.deepEqual(await readFile(join(folder, resource)), content)
+  assert.equal(await readFile(join(folder, 'someone.part'), 'utf8'), 'other')
 })
 
-test('a conflicting file late in the manifest prevents writing anything into an external folder', async (t) => {
-  const { runtimeDirectory, dir, fetch } = await fixture(t)
+test('external overrides are read-only and coincident model directories cannot be removed', async (t) => {
+  const { runtimeDirectory, dir, store, fetch } = await fixture(t)
   const modelDirectory = join(dir, 'external')
-  const store = new ModelStore({ runtimeDirectory, modelDirectory, dataRoot: null })
-  await mkdir(modelDirectory)
-  await writeFile(join(modelDirectory, 'model.safetensors'), 'personal')
-  await assert.rejects(store.download(legacy, t.signal), /Refusing to replace/)
-  assert.equal(fetch.mock.callCount(), 0)
-  assert.deepEqual(await readdir(modelDirectory), ['model.safetensors'])
-  assert.equal(await readFile(join(modelDirectory, 'model.safetensors'), 'utf8'), 'personal')
-})
-
-test('external overrides and coincident model directories cannot be removed', async (t) => {
-  const { runtimeDirectory, dir, store } = await fixture(t)
-  const modelDirectory = join(dir, 'external')
-  const custom = new ModelStore({ runtimeDirectory, modelDirectory, dataRoot: null })
+  const custom = new ModelStore({ runtimeDirectory, modelDirectory, dataRoot: null, retries: 0 })
   assert.equal(custom.directory(legacy), modelDirectory)
+  await custom.inspect(small)
+  await store.inspect(small)
   assert.equal(custom.directory(small), store.directory(small))
   await mkdir(modelDirectory)
   await writeFile(join(modelDirectory, resource), content)
   assert.deepEqual(await custom.inspect(legacy), { ...empty, bytes: content.length })
+  await assert.rejects(custom.download(legacy, t.signal), /configured modelDirectory/)
   await assert.rejects(custom.remove(legacy), /configured modelDirectory/)
+  assert.equal(fetch.mock.callCount(), 0)
   assert.deepEqual(await readFile(join(modelDirectory, resource)), content)
   const overlap = new ModelStore({ runtimeDirectory, modelDirectory: store.directory(small), dataRoot: null })
-  await mkdir(overlap.directory(small), { recursive: true })
-  await writeFile(join(overlap.directory(small), resource), content)
+  await mkdir(store.directory(small), { recursive: true })
+  await writeFile(join(store.directory(small), resource), content)
   await assert.rejects(overlap.remove(small), /conflicts/)
-  assert.deepEqual(await readFile(join(overlap.directory(small), resource)), content)
+  assert.deepEqual(await readFile(join(store.directory(small), resource)), content)
 })
 
 test('rejects forged manifests and unsafe paths before any writes', async (t) => {
@@ -213,23 +219,23 @@ test('does not follow a symlink at the runtime, model root, model directory or f
   await writeFile(join(outside, resource), content)
   for (const component of ['', 'models', `models/${small.id}`]) {
     const runtimeDirectory = join(dir, `runtime-${component.length}`)
-    const store = new ModelStore({ runtimeDirectory, dataRoot: null })
+    const store = new ModelStore({ runtimeDirectory, dataRoot: null, retries: 0 })
     const path = join(runtimeDirectory, component)
     await mkdir(join(path, '..'), { recursive: true })
     await symlink(outside, path, process.platform === 'win32' ? 'junction' : 'dir')
-    await assert.rejects(store.inspect(small), /Unsafe/)
-    await assert.rejects(store.download(small, t.signal), /Unsafe/)
-    await assert.rejects(store.remove(small), /Unsafe/)
+    await assert.rejects(store.inspect(small), { code: 'unsafe' })
+    await assert.rejects(store.download(small, t.signal), { code: 'unsafe' })
+    await assert.rejects(store.remove(small), { code: 'unsafe' })
   }
-  const store = new ModelStore({ runtimeDirectory: join(dir, 'real'), dataRoot: null })
+  const store = new ModelStore({ runtimeDirectory: join(dir, 'real'), dataRoot: null, retries: 0 })
+  await store.inspect(small)
   const folder = store.directory(small)
   await mkdir(folder, { recursive: true })
   const path = join(folder, resource)
-  // A junction exercises the same no-follow guard without Developer Mode on Windows.
   if (process.platform === 'win32') await symlink(outside, path, 'junction')
   else await symlink(join(outside, resource), path)
-  await assert.rejects(store.download(small, t.signal), /Refusing/)
-  await assert.rejects(store.remove(small), /Refusing/)
+  await assert.rejects(store.download(small, t.signal), { code: 'conflict' })
+  await assert.rejects(store.remove(small), { code: 'conflict' })
   assert.deepEqual(await store.inspect(small), empty)
   assert.ok((await lstat(path)).isSymbolicLink())
   assert.deepEqual(await readFile(join(outside, resource)), content)
@@ -237,6 +243,7 @@ test('does not follow a symlink at the runtime, model root, model directory or f
 
 test('never overwrites or deletes a foreign file, even at the expected size or during download', async (t) => {
   const { store, fetch } = await fixture(t)
+  await store.inspect(legacy)
   const path = join(store.directory(legacy), resource)
   const foreign = Buffer.alloc(content.length)
   fetch.mock.mockImplementation(async () => {
@@ -244,7 +251,7 @@ test('never overwrites or deletes a foreign file, even at the expected size or d
     return new Response(content)
   })
   await assert.rejects(store.download(legacy, t.signal), { code: 'EEXIST' })
-  await assert.rejects(store.remove(legacy), /checksum mismatch/)
+  await assert.rejects(store.remove(legacy), { code: 'conflict' })
   assert.deepEqual(await readFile(path), foreign)
   assert.deepEqual(await readdir(store.directory(legacy)), [resource])
 })
@@ -267,56 +274,29 @@ test('DSH_HOME shares only model files and an explicit dataRoot takes precedence
   const desktop = new ModelStore({ runtimeDirectory, dataRoot })
   const custom = new ModelStore({ runtimeDirectory, dataRoot, modelDirectory: join(dir, 'external') })
   const standalone = new ModelStore({ runtimeDirectory })
-  assert.equal(standalone.directory(legacy), join(runtimeDirectory, 'model'))
   assert.equal(custom.directory(legacy), join(dir, 'external'))
   await assert.rejects(custom.remove(legacy), /configured modelDirectory/)
   assert.throws(() => new ModelStore({ runtimeDirectory, dataRoot: 'relative' }), /absolute/)
   for (const model of [...MLX_MODELS, ...ONNX_MODELS]) {
-    const expected = join(dataRoot, 'models', model.id)
-    assert.equal(viaEnv.directory(model), expected)
-    assert.equal(configured.directory(model), expected)
-    assert.equal(desktop.directory(model), expected)
-    assert.notEqual(other.directory(model), expected)
-    if (model !== legacy) assert.equal(custom.directory(model), expected)
+    assert.deepEqual(await viaEnv.inspect(model), empty)
+    assert.deepEqual(await configured.inspect(model), empty)
     assert.deepEqual(await desktop.inspect(model), empty)
+    assert.deepEqual(await other.inspect(model), empty)
+    assert.deepEqual(await standalone.inspect(model), empty)
+    assert.equal(viaEnv.directory(model), desktop.directory(model))
+    assert.equal(configured.directory(model), desktop.directory(model))
+    assert.notEqual(other.directory(model), desktop.directory(model))
+    assert.ok(desktop.directory(model).startsWith(join(dataRoot, 'models', model.id) + sep))
+    assert.ok(standalone.directory(model).startsWith(join(runtimeDirectory, 'models', model.id) + sep))
   }
   assert.deepEqual(await readdir(dir), [])
   assert.equal(fetch.mock.callCount(), 0)
 })
 
-test('preparation copies only verified old files, keeping the old runtime independent and read-only', async t => {
-  const { dir, runtimeDirectory, store: old, fetch } = await fixture(t)
-  const dataRoot = join(dir, 'shared')
-  const store = new ModelStore({ runtimeDirectory, dataRoot })
-  const peer = new ModelStore({ runtimeDirectory: join(dir, 'other'), dataRoot })
-  fetch.mock.mockImplementation(async () => new Response(null, { status: 503 }))
-  for (const model of [legacy, small]) {
-    const runtime = old.directory(model)
-    await mkdir(runtime, { recursive: true })
-    await writeFile(join(runtime, resource), content)
-    await writeFile(join(runtime, 'chat_template.json'), Buffer.alloc(1161))
-    await writeFile(join(runtime, 'personal'), 'not a model')
-    assert.deepEqual(await store.inspect(model), empty)
-    await assert.rejects(store.download(model, t.signal), /chat_template.json: HTTP 503/)
-    const folder = store.directory(model)
-    assert.deepEqual(await readdir(folder), [resource])
-    assert.deepEqual(await peer.inspect(model), { complete: false, bytes: content.length, removable: true })
-    const file = join(folder, resource)
-    assert.notEqual((await lstat(file)).ino, (await lstat(join(runtime, resource))).ino)
-    await assert.rejects(peer.remove(model, undefined, 0), /changed since confirmation/)
-    assert.deepEqual(await readFile(file), content)
-    await peer.remove(model, undefined, content.length)
-    assert.deepEqual(await readdir(folder), [])
-    assert.deepEqual(await readFile(join(runtime, resource)), content)
-    assert.deepEqual(await readFile(join(runtime, 'chat_template.json')), Buffer.alloc(1161))
-    assert.equal(await readFile(join(runtime, 'personal'), 'utf8'), 'not a model')
-  }
-  assert.equal(fetch.mock.callCount(), 2)
-})
-
 test('a changed shared file is neither reused, overwritten nor removed, even at the pinned size', async t => {
   const { dir, runtimeDirectory, fetch } = await fixture(t)
-  const store = new ModelStore({ runtimeDirectory, dataRoot: join(dir, 'root') })
+  const store = new ModelStore({ runtimeDirectory, dataRoot: join(dir, 'root'), retries: 0 })
+  await store.inspect(small)
   const folder = store.directory(small)
   const path = join(folder, resource)
   await mkdir(folder, { recursive: true })
@@ -325,8 +305,8 @@ test('a changed shared file is neither reused, overwritten nor removed, even at 
   const damaged = Buffer.alloc(content.length)
   await writeFile(path, damaged)
   assert.deepEqual(await store.inspect(small), { ...empty, bytes: damaged.length })
-  await assert.rejects(store.download(small, t.signal), /checksum mismatch/)
-  await assert.rejects(store.remove(small), /checksum mismatch/)
+  await assert.rejects(store.download(small, t.signal), { code: 'conflict' })
+  await assert.rejects(store.remove(small), { code: 'conflict' })
   assert.deepEqual(await readFile(path), damaged)
   assert.equal(fetch.mock.callCount(), 0)
 })
@@ -339,17 +319,17 @@ test('shared paths reject symlinks and a configured directory belonging to anoth
   for (const [index, component] of ['speech-to-text', 'speech-to-text/qwen3-asr',
     'speech-to-text/qwen3-asr/models', `speech-to-text/qwen3-asr/models/${small.id}`].entries()) {
     const home = join(dir, String(index))
-    const store = new ModelStore({ runtimeDirectory, dataRoot: join(home, 'speech-to-text', 'qwen3-asr') })
+    const store = new ModelStore({ runtimeDirectory, dataRoot: join(home, 'speech-to-text', 'qwen3-asr'), retries: 0 })
     const path = join(home, component)
     await mkdir(join(path, '..'), { recursive: true })
     await symlink(outside, path, process.platform === 'win32' ? 'junction' : 'dir')
-    await assert.rejects(store.inspect(small), /Unsafe/)
-    await assert.rejects(store.download(small, t.signal), /Unsafe/)
-    await assert.rejects(store.remove(small), /Unsafe/)
+    await assert.rejects(store.inspect(small), { code: 'unsafe' })
+    await assert.rejects(store.download(small, t.signal), { code: 'unsafe' })
+    await assert.rejects(store.remove(small), { code: 'unsafe' })
   }
   const dataRoot = join(dir, 'shared')
   const modelDirectory = join(dataRoot, 'models', small.id)
-  const store = new ModelStore({ runtimeDirectory, dataRoot, modelDirectory })
+  const store = new ModelStore({ runtimeDirectory, dataRoot, modelDirectory, retries: 0 })
   await mkdir(modelDirectory, { recursive: true })
   await writeFile(join(modelDirectory, resource), content)
   await assert.rejects(store.remove(small), /conflicts/)
@@ -358,20 +338,23 @@ test('shared paths reject symlinks and a configured directory belonging to anoth
   assert.equal(fetch.mock.callCount(), 0)
 })
 
-test('concurrent installations accept a verified winner without replacing it', async t => {
+test('concurrent installations serialize through the cache lock and reuse verified files', async t => {
   const { dir, runtimeDirectory, fetch } = await fixture(t)
   const dataRoot = join(dir, 'shared')
-  const first = new ModelStore({ runtimeDirectory, dataRoot })
-  const second = new ModelStore({ runtimeDirectory: join(dir, 'other'), dataRoot })
-  const ready = Promise.withResolvers()
-  let count = 0
+  const first = new ModelStore({ runtimeDirectory, dataRoot, retries: 0 })
+  const second = new ModelStore({ runtimeDirectory: join(dir, 'other'), dataRoot, retries: 0 })
+  const calls = []
   fetch.mock.mockImplementation(async url => {
+    calls.push(url)
     if (!url.endsWith(resource)) return new Response(null, { status: 503 })
-    if (++count === 2) ready.resolve()
-    await ready.promise
     return new Response(content)
   })
-  await Promise.all([first, second].map(store => assert.rejects(store.download(small, t.signal), /HTTP 503/)))
+  await Promise.all([first, second].map(store => assert.rejects(store.download(small, t.signal), { code: 'http', status: 503 })))
+  assert.equal(calls.filter(url => url.endsWith(resource)).length, 1)
   assert.deepEqual(await readdir(first.directory(small)), [resource])
   assert.deepEqual(await readFile(join(second.directory(small), resource)), content)
+  assert.deepEqual(await second.inspect(small), { complete: false, bytes: content.length, removable: true })
+  await assert.rejects(second.remove(small, undefined, 0), { code: 'changed' })
+  await second.remove(small, undefined, content.length)
+  assert.deepEqual(await first.inspect(small), empty)
 })

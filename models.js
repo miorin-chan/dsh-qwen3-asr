@@ -1,9 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { constants, lstatSync, unlinkSync } from 'node:fs'
-import { link, lstat, mkdir, open, stat, unlink } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { Readable } from 'node:stream'
-import { pipeline } from 'node:stream/promises'
+import { realpathSync } from 'node:fs'
+import { lstat, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { createModelCache, defineModel, huggingFace } from '@miorin/local-model-cache'
 
 // Pinned Hugging Face snapshots. Use the upstream LFS SHA-256 for weights and
 // tokenizer.json, and the SHA-256 of the pinned file contents for Git blobs.
@@ -23,8 +22,15 @@ const ONNX_FILES = TOKENIZER.map(entry => [...entry, `tokenizer/${entry[0]}`])
 
 function snapshot(id, name, repo, revision, entries, common = MLX_FILES) {
   const resources = [...common, ...entries]
+  const spec = defineModel({
+    id,
+    source: { type: 'huggingface', repo, revision },
+    files: resources.map(([path, bytes, sha256, remotePath]) => ({
+      path, bytes, sha256, ...(remotePath && { remotePath }),
+    })),
+  })
   return Object.freeze({
-    id, name, repo, revision,
+    id, name, repo, revision, spec,
     bytes: resources.reduce((sum, [, bytes]) => sum + bytes, 0),
     files: Object.freeze(resources.map(([file, bytes]) => Object.freeze([file, bytes]))),
     sources: Object.freeze(Object.fromEntries(resources.map(([file, , , source = file]) => [file, source]))),
@@ -84,12 +90,21 @@ export const ONNX_MODELS = Object.freeze([
     ], ONNX_FILES),
 ])
 
+const KNOWN = new Set([...MLX_MODELS, ...ONNX_MODELS])
 const LEGACY = MLX_MODELS[0]
+const TMP = resolve(tmpdir())
+const REAL_TMP = realpathSync(TMP)
 
-async function metadata(path, probe = lstat) {
-  try {
-    return await probe(path, { bigint: true })
-  } catch (error) {
+// Canonicalize only the OS temp-dir alias (e.g. macOS /var -> /private/var) so
+// local-model-cache keeps rejecting any symlink inside user or test roots.
+function normalizePrefix(path) {
+  const resolved = resolve(path)
+  return REAL_TMP !== TMP && (resolved === TMP || resolved.startsWith(TMP + sep))
+    ? REAL_TMP + resolved.slice(TMP.length) : resolved
+}
+
+async function entryInfo(path, probe = lstat) {
+  try { return await probe(path, { bigint: true }) } catch (error) {
     if (error?.code !== 'ENOENT') throw error
   }
 }
@@ -98,27 +113,13 @@ function sameEntry(a, b) {
   return !!a && !!b && a.dev === b.dev && a.ino === b.ino
 }
 
-function unchanged(a, b) {
-  return sameEntry(a, b) && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
-}
-
-async function verified(path, expected, info) {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
-  try {
-    if (!sameEntry(info, await file.stat({ bigint: true }))) return false
-    const hash = createHash('sha256')
-    for await (const chunk of file.createReadStream({ autoClose: false })) hash.update(chunk)
-    return hash.digest('hex') === expected && unchanged(info, await metadata(path))
-  } finally {
-    await file.close()
-  }
-}
-
 export class ModelStore {
-  #local = new Set()
-  #checks = new Map()
+  #cache
+  #directories = new Map()
+  #readOnly = new Set()
+  #fromRuntime = new Set()
 
-  constructor({ runtimeDirectory, modelDirectory, dataRoot }) {
+  constructor({ runtimeDirectory, modelDirectory, dataRoot, retries = 1 }) {
     // DSH passes dshHomePath(...) through the bundle. Direct callers can also
     // supply DSH_HOME, or retain a dedicated standalone runtime with null.
     if (dataRoot === undefined && process.env.DSH_HOME) {
@@ -128,237 +129,135 @@ export class ModelStore {
         (dataRoot != null && !isAbsolute(dataRoot))) {
       throw new Error('Qwen3-ASR runtimeDirectory, modelDirectory and dataRoot must be absolute paths')
     }
-    this.runtime = resolve(runtimeDirectory)
-    this.root = dataRoot == null ? undefined : resolve(dataRoot)
-    this.override = modelDirectory == null ? undefined : resolve(modelDirectory)
+    this.runtime = normalizePrefix(runtimeDirectory)
+    this.root = dataRoot == null ? undefined : normalizePrefix(dataRoot)
+    this.override = modelDirectory == null ? undefined : normalizePrefix(modelDirectory)
+    this.#cache = createModelCache({
+      root: this.root ?? this.runtime,
+      namespace: 'models',
+      retries,
+      fetch: (input, init) => globalThis.fetch(input, init),
+      sources: { huggingface: huggingFace('https://huggingface.co') },
+    })
   }
 
-  #paths(model, local = false) {
-    if (!MLX_MODELS.includes(model) && !ONNX_MODELS.includes(model)) throw new Error('Unknown Qwen3-ASR model')
-    if (this.external(model)) return [this.override]
-    const root = local || !this.root ? this.runtime : this.root
-    if ((local || !this.root) && model === LEGACY) return [root, join(root, 'model')]
-    const paths = [root, join(root, 'models'), join(root, 'models', model.id)]
-    if (basename(dirname(root)) === 'speech-to-text') paths.unshift(dirname(root))
-    return paths
+  #checkModel(model) {
+    if (!KNOWN.has(model)) throw new Error('Unknown Qwen3-ASR model')
   }
 
-  directory(model) {
-    return this.#paths(model, this.#local.has(model)).at(-1)
+  #readOnlyDirectories(model) {
+    const runtimeDir = model === LEGACY ? join(this.runtime, 'model') : join(this.runtime, 'models', model.id)
+    return this.root ? [join(this.root, 'models', model.id), runtimeDir] : [runtimeDir]
   }
 
-  // Catalog entries expose symbolic roots only, including for custom paths.
-  location(model) {
-    if (this.external(model)) return 'modelDirectory'
-    if (!this.root || this.#local.has(model)) {
-      return model === LEGACY ? 'runtimeDirectory/model' : `runtimeDirectory/models/${model.id}`
+  async #checkOverrideConflict(model, directory) {
+    if (!this.override || this.external(model)) return
+    const target = await entryInfo(this.override, stat)
+    if (!target) return
+    for (const candidate of [directory, join(this.#cache.root, model.id)]) {
+      if (sameEntry(target, await entryInfo(candidate))) {
+        throw new Error('Qwen3-ASR model directory conflicts with the configured modelDirectory')
+      }
     }
-    const standard = basename(this.root) === 'qwen3-asr' && basename(dirname(this.root)) === 'speech-to-text'
-    return `${standard ? '$DSH_HOME/speech-to-text/qwen3-asr' : 'dataRoot'}/models/${model.id}`
+  }
+
+  async #inspectExternal(model) {
+    const info = await entryInfo(this.override)
+    if (!info) return { complete: false, bytes: 0, removable: false }
+    if (!info.isDirectory()) throw new Error(`Unsafe Qwen3-ASR model directory: ${this.override}`)
+    let complete = true
+    let bytes = 0
+    for (const [name, size] of model.files) {
+      const file = await entryInfo(join(this.override, name))
+      if (file?.isFile()) bytes += Number(file.size)
+      if (!file?.isFile() || file.size !== BigInt(size)) complete = false
+    }
+    return { complete, bytes, removable: false }
   }
 
   external(model) {
     return model === LEGACY && !!this.override
   }
 
-  // Check the root and each managed component before following a child path.
-  // Never create directories during a probe, including on first plugin load.
-  async #directoryInfo(model, create = false, local = false) {
-    const paths = this.#paths(model, local)
-    const managed = !this.external(model)
-    let info
-    for (const [i, path] of paths.entries()) {
-      info = await metadata(path)
-      if (!info && create) {
-        try { await mkdir(path, { recursive: i === 0, mode: 0o700 }) }
-        catch (error) { if (error.code !== 'EEXIST') throw error }
-        info = await metadata(path)
-      }
-      if (!info) return
-      if (!info.isDirectory()) throw new Error(`Unsafe Qwen3-ASR model directory: ${path}`)
-    }
-    if (managed && this.override && sameEntry(info, await metadata(this.override, stat))) {
-      throw new Error('Qwen3-ASR model directory conflicts with the configured modelDirectory')
-    }
-    return info
+  directory(model) {
+    this.#checkModel(model)
+    if (this.external(model)) return this.override
+    return this.#directories.get(model) ?? join(this.#cache.root, model.id)
   }
 
-  // Multiple profiles can observe the same files. Hash newly discovered content
-  // once, then invalidate the result on replacement or modification.
-  async #checked(path, expected, info) {
-    const cached = this.#checks.get(path)
-    if (cached?.expected === expected && unchanged(info, cached.info)) return cached.result
-    const result = verified(path, expected, info).then(async valid => {
-      if (valid || info.nlink < 2n) return valid
-      // A publishing peer unlinks its staging name immediately after link(),
-      // which changes ctime even if the content did not change. Recheck once.
-      const newer = await metadata(path)
-      return sameEntry(info, newer) && newer.nlink < info.nlink && await verified(path, expected, newer)
-    })
-    this.#checks.set(path, { expected, info, result })
-    try { return await result } catch (error) {
-      if (this.#checks.get(path)?.result === result) this.#checks.delete(path)
-      throw error
+  // Catalog entries expose symbolic roots only, including for custom paths.
+  location(model) {
+    this.#checkModel(model)
+    if (this.external(model)) return 'modelDirectory'
+    if (!this.root || this.#fromRuntime.has(model)) {
+      return model === LEGACY ? 'runtimeDirectory/model' : `runtimeDirectory/models/${model.id}`
     }
-  }
-
-  async #inspect(model, local = false) {
-    const available = await this.#directoryInfo(model, false, local)
-    const directory = this.#paths(model, local).at(-1)
-    let complete = !!available
-    let bytes = 0
-    let removable = false
-    let conflict = false
-    if (available) {
-      for (const [name, size] of model.files) {
-        const path = join(directory, name)
-        const info = await metadata(path)
-        if (info?.isFile()) bytes += Number(info.size)
-        if (info?.isFile() && info.size === BigInt(size) &&
-            (!this.root || this.external(model) || await this.#checked(path, model.sha256[name], info))) {
-          removable = true
-        } else {
-          complete = false
-          if (info && this.root) conflict = true
-        }
-      }
-      if (!sameEntry(available, await this.#directoryInfo(model, false, local))) throw new Error('Qwen3-ASR model directory changed')
-    }
-    return { complete, bytes, removable: removable && !local && !conflict && !this.external(model) }
+    const standard = basename(this.root) === 'qwen3-asr' && basename(dirname(this.root)) === 'speech-to-text'
+    return `${standard ? '$DSH_HOME/speech-to-text/qwen3-asr' : 'dataRoot'}/models/${model.id}`
   }
 
   async inspect(model) {
-    const current = await this.#inspect(model)
-    if (this.root && !this.external(model) && !current.complete) {
-      // Older releases kept weights beside Python. A read-only fallback lets a
-      // complete, verified snapshot work offline without copying gigabytes at boot.
-      const previous = await this.#inspect(model, true)
-      if (previous.complete) {
-        this.#local.add(model)
-        return previous
-      }
+    this.#checkModel(model)
+    if (this.external(model)) return this.#inspectExternal(model)
+    const state = await this.#cache.inspect(model.spec, { readOnlyDirectories: this.#readOnlyDirectories(model) })
+    await this.#checkOverrideConflict(model, state.directory)
+    this.#directories.set(model, state.directory)
+    if (state.readOnly) this.#readOnly.add(model)
+    else this.#readOnly.delete(model)
+    if (state.readOnly && state.directory.startsWith(this.runtime + sep)) this.#fromRuntime.add(model)
+    else this.#fromRuntime.delete(model)
+    return {
+      complete: state.state === 'ready',
+      bytes: state.storedBytes,
+      removable: !state.readOnly && (state.state === 'ready' || state.state === 'partial') && state.storedBytes > 0,
     }
-    this.#local.delete(model)
-    return current
-  }
-
-  async #source(model, name, size, signal) {
-    if (this.root && !this.external(model) && await this.#directoryInfo(model, false, true)) {
-      const path = join(this.#paths(model, true).at(-1), name)
-      const info = await metadata(path)
-      if (info?.isFile() && info.size === BigInt(size) && await this.#checked(path, model.sha256[name], info)) {
-        signal.throwIfAborted()
-        const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
-        return file.createReadStream()
-      }
-    }
-    const url = `https://huggingface.co/${model.repo}/resolve/${model.revision}/${model.sources[name]}`
-    const response = await fetch(url, { signal, redirect: 'follow' })
-    if (!response.ok || !response.body) {
-      await response.body?.cancel().catch(() => {})
-      throw new Error(`Qwen3-ASR model download failed for ${name}: HTTP ${response.status}`)
-    }
-    return Readable.fromWeb(response.body)
   }
 
   async download(model, signal, onProgress) {
-    signal.throwIfAborted()
-    const directory = this.#paths(model).at(-1)
-    const parent = await this.#directoryInfo(model, true)
-    // Check for conflicts before adding anything to a partially populated directory.
-    const missing = []
-    for (const [name, size] of model.files) {
-      signal.throwIfAborted()
-      const existing = await metadata(join(directory, name))
-      if (!existing) missing.push([name, size])
-      else if (!existing.isFile() || existing.size !== BigInt(size)) {
-        throw new Error(`Refusing to replace unexpected Qwen3-ASR model file: ${name}`)
-      } else if (this.root && !this.external(model) && !await this.#checked(join(directory, name), model.sha256[name], existing)) {
-        throw new Error(`Qwen3-ASR model file ${name} checksum mismatch`)
-      }
+    this.#checkModel(model)
+    signal?.throwIfAborted()
+    if (this.external(model)) {
+      const current = await this.#inspectExternal(model)
+      if (current.complete) return
+      throw new Error('Refusing to download into a configured modelDirectory')
     }
-    for (const [name, size] of missing) {
-      signal.throwIfAborted()
-      const destination = join(directory, name)
-      let completedBytes = 0
-      let reportedAt = 0
-      const report = () => {
+    const readOnlyDirectories = this.#readOnlyDirectories(model)
+    const probe = await this.#cache.inspect(model.spec, { signal, readOnlyDirectories })
+    await this.#checkOverrideConflict(model, probe.directory)
+    this.#directories.set(model, probe.directory)
+    let reportedAt = 0
+    let lastBytes = -1
+    const directory = await this.#cache.download(model.spec, {
+      signal,
+      readOnlyDirectories,
+      onProgress: ({ path, completedBytes, totalBytes }) => {
         const now = Date.now()
-        if (reportedAt && now - reportedAt < 200 && completedBytes !== size) return
+        if (lastBytes > 0 && now - reportedAt < 200 && completedBytes !== totalBytes) return
         reportedAt = now
-        onProgress?.({ resource: name, completedBytes, totalBytes: size })
-      }
-      report()
-      signal.throwIfAborted()
-      const source = await this.#source(model, name, size, signal)
-      const partial = `${destination}.${randomUUID()}.part`
-      let file, owner
-      try {
-        if (!sameEntry(parent, await this.#directoryInfo(model))) throw new Error('Qwen3-ASR model directory changed')
-        file = await open(partial, 'wx', 0o600)
-        owner = await file.stat({ bigint: true })
-        const hash = createHash('sha256')
-        await pipeline(source, async function* (chunks) {
-          for await (const chunk of chunks) {
-            completedBytes += chunk.byteLength
-            if (completedBytes > size) throw new Error(`Qwen3-ASR model file ${name} exceeds the expected size`)
-            hash.update(chunk)
-            report()
-            yield chunk
-          }
-        }, file.createWriteStream(), { signal })
-        if (completedBytes !== size) throw new Error(`Qwen3-ASR model file ${name} has an unexpected size`)
-        if (hash.digest('hex') !== model.sha256[name]) throw new Error(`Qwen3-ASR model file ${name} checksum mismatch`)
-        if (!sameEntry(parent, await this.#directoryInfo(model)) || !sameEntry(owner, await metadata(partial))) {
-          throw new Error('Qwen3-ASR model download path changed')
-        }
-        signal.throwIfAborted()
-        // Publish without overwriting a file that appeared while the fetch was in flight.
-        try { await link(partial, destination) } catch (error) {
-          if (error.code !== 'EEXIST') throw error
-          const other = await metadata(destination)
-          if (!other?.isFile() || other.size !== BigInt(size) || !await this.#checked(destination, model.sha256[name], other)) throw error
-        }
-      } finally {
-        source.destroy()
-        await file?.close()
-        if (owner && sameEntry(parent, await this.#directoryInfo(model)) && sameEntry(owner, await metadata(partial))) {
-          await unlink(partial)
-        }
-      }
+        lastBytes = completedBytes
+        onProgress?.({ resource: path, completedBytes, totalBytes })
+      },
+    })
+    this.#directories.set(model, directory)
+    if (readOnlyDirectories.includes(directory)) {
+      this.#readOnly.add(model)
+      if (directory.startsWith(this.runtime + sep)) this.#fromRuntime.add(model)
+    } else {
+      this.#readOnly.delete(model)
+      this.#fromRuntime.delete(model)
     }
-    signal.throwIfAborted()
-    this.#local.delete(model)
   }
 
   async remove(model, guard = () => {}, confirmedBytes) {
-    const directory = this.directory(model)
+    this.#checkModel(model)
     if (this.external(model)) throw new Error('Cannot remove a configured modelDirectory')
-    if (this.#local.has(model)) throw new Error('Cannot remove a legacy runtime snapshot through the shared store')
-    const parent = await this.#directoryInfo(model)
-    if (!parent) return
-    // Legacy snapshots have no ownership marker. Check every present file before
-    // removing any, even if the directory has only a subset of the pinned files.
-    const pending = []
-    for (const [name, size] of model.files) {
-      const path = join(directory, name)
-      const info = await metadata(path)
-      if (!info) continue
-      if (!info.isFile() || info.size !== BigInt(size)) throw new Error(`Refusing to remove unexpected Qwen3-ASR model file: ${name}`)
-      if (!await verified(path, model.sha256[name], info)) throw new Error(`Qwen3-ASR model file ${name} checksum mismatch`)
-      pending.push({ path, info })
-    }
-    if (confirmedBytes !== undefined && pending.reduce((sum, { info }) => sum + Number(info.size), 0) !== confirmedBytes) {
-      throw new Error('Qwen3-ASR model files changed since confirmation')
-    }
-    if (!sameEntry(parent, await this.#directoryInfo(model))) throw new Error('Qwen3-ASR model directory changed')
-    // Selection can change during hashing. Keep the final guard, identity checks
-    // and short list of unlinks in one turn of the Host event loop.
-    guard()
-    for (const { path, info } of pending) {
-      const current = lstatSync(path, { bigint: true })
-      if (!sameEntry(info, current) || info.ctimeNs !== current.ctimeNs) throw new Error('Qwen3-ASR model file changed')
-    }
-    for (const { path } of pending) unlinkSync(path)
+    if (this.#readOnly.has(model)) throw new Error('Cannot remove a legacy runtime snapshot through the shared store')
+    const state = await this.#cache.inspect(model.spec)
+    await this.#checkOverrideConflict(model, state.directory)
+    if (state.state === 'missing') return
+    await this.#cache.remove(model.spec, {
+      expectedBytes: confirmedBytes,
+      canRemove: () => { guard?.(); return true },
+    })
   }
 }

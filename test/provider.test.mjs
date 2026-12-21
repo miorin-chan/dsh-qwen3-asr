@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { test } from 'node:test'
 import { apple, mount } from '../fixtures/host.mjs'
 
 test('the bundle supplies a shared model root while workers and preferences stay independent', async t => {
   const patch = await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
   assert.match(patch, /dataRoot: !!js dshHomePath\('speech-to-text', 'qwen3-asr'\)/u)
-  const home = await mkdtemp(join(tmpdir(), 'qwen-home-'))
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'qwen-home-')))
   t.after(() => rm(home, { recursive: true, force: true }))
   const dataRoot = join(home, 'speech-to-text', 'qwen3-asr')
   for (const [profile, id] of [['first', 'qwen3-asr-1.7b-4bit'], ['second', 'qwen3-asr-0.6b-8bit']]) {
@@ -19,7 +19,8 @@ test('the bundle supplies a shared model root while workers and preferences stay
       await Promise.all(voice.models.map(item => item.inspect()))
       assert.equal(provider.model.id, id)
       assert.equal(provider.worker.pythonPath, join(runtimeDirectory, 'venv', 'bin', 'python'))
-      assert.equal(provider.worker.modelDirectory(), join(dataRoot, 'models', id))
+      assert.ok(provider.worker.modelDirectory().startsWith(join(dataRoot, 'models', id) + sep))
+      assert.ok(provider.worker.modelDirectory().endsWith(sep + 'files'))
       const list = await request()
       assert.equal(list.models.find(item => item.active).location, `$DSH_HOME/speech-to-text/qwen3-asr/models/${id}`)
       assert.ok(!JSON.stringify(list).includes(home))
