@@ -40,7 +40,10 @@
 - [原生服务测试](../test/dsh-live.test.mjs) 使用同一目录作为 `QWEN3_DSH_FIXTURES`。
   其中 `canonical/brief.wav` 应为标准 44 字节头的 16 kHz 单声道 PCM16 WAV。
   在 DSH 安装包的 Node 运行时执行，`DSH_INSTALL_DIR` 指向已安装的 DSH 包目录。
-- [管理测试](../test/manager.test.mjs) 离线覆盖权限、并发、选项恢复和可选文本处理失败时的回退。
+  如已有 1.7B 和 0.6B 两款 8 位共享模型，可将 `QWEN3_DSH_MODEL_ROOT` 设为包含 `models/` 的目录，
+  只在临时样本目录提供录音。
+  测试使用隔离的配置档存储。
+- [管理测试](../test/manager.test.mjs) 离线覆盖权限、并发、选项恢复、原生转写结果和取消清理。
 
 ## 2026-11-28 · 原版 1.7B 单模型
 

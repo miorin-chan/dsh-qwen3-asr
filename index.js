@@ -221,7 +221,7 @@ class Recognizer {
       if (!['ready', 'standby', 'waking'].includes(state.phase)) {
         throw new Error(state.message ?? 'Prepare the model in Voice input settings.')
       }
-      return await this.runtime.run(this, signal, async () => {
+      const transcript = await this.runtime.run(this, signal, async () => {
         const wavPath = join(tmpdir(), `dsh-qwen3-asr-${randomUUID()}.wav`)
         try {
           await writeFile(wavPath, input.audio, { flag: 'wx', mode: 0o600, signal })
@@ -234,80 +234,21 @@ class Recognizer {
           await rm(wavPath, { force: true })
         }
       })
+      signal.throwIfAborted()
+      return transcript
     } finally {
       this.inFlight--
     }
   }
 }
 
-// Snapshot only the display fragments. A faulty extension must not lose a transcript.
-function collectAdvisories(target, items) {
-  try {
-    if (target.length >= 3 || !Array.isArray(items)) return
-    const count = Math.min(items.length, 3)
-    for (let i = 0; i < count; i++) {
-      const { before, after } = items[i] ?? {}
-      if (target.length >= 3) return
-      if (typeof before !== 'string' || typeof after !== 'string' || before.length > 80 || after.length > 80) continue
-      if (before !== after && (before.trim() || after.trim())) target.push({ before, after })
-    }
-  } catch { /* Ignore malformed advisory data. */ }
-}
-
-// Pin the transform before recognition. Each recording owns its callbacks and metadata.
-function optionalTransform(run, signal) {
-  let pending
-  try {
-    const transform = run(signal, items => {
-      if (pending && !signal.aborted) collectAdvisories(pending.advisories, items)
-    }, ticket => {
-      if (pending && !signal.aborted && typeof ticket === 'string' && /^[0-9a-f]{64}$/.test(ticket)) {
-        pending.retry = ticket
-      }
-    }, () => {
-      if (pending && !signal.aborted) pending.refined = true
-    })
-    if (typeof transform !== 'function') {
-      if (transform?.then) Promise.resolve(transform).catch(() => {})
-      return
-    }
-    return async result => {
-      const stop = AbortSignal.any([signal, AbortSignal.timeout(16000)])
-      const aborted = Promise.withResolvers()
-      const cancel = () => aborted.resolve()
-      stop.addEventListener('abort', cancel, { once: true })
-      pending = { advisories: [] }
-      try {
-        const output = transform(result.text)
-        const text = typeof output === 'string' ? output : await Promise.race([output, aborted.promise])
-        if (stop.aborted || typeof text !== 'string' || !text.trim()) return result
-        const { advisories, retry, refined } = pending
-        // An unchanged, completed pass can still have workspace-specific suggestions.
-        // Raw speech and a pending manual request must never start that pass.
-        if (text === result.text) {
-          if (retry) return { ...result, dictationRetry: retry }
-          return refined ? { ...result, dictationProcessed: true } : result
-        }
-        return { ...result, text, ...(refined && { dictationOriginal: result.text }),
-          ...(advisories.length && { dictationAdvisories: advisories }) }
-      } catch {
-        return result
-      } finally {
-        pending = undefined
-        stop.removeEventListener('abort', cancel)
-      }
-    }
-  } catch { /* Ignore unavailable extensions. */ }
-}
-
 // The original identity is a saved DSH preference. Changing a snapshot must
 // neither add another voice entry nor force the caller to select a new one.
 class VoiceInput {
-  constructor(runtime, models, preferences, captureTransform) {
+  constructor(runtime, models, preferences) {
     this.runtime = runtime
     this.models = models
     this.preferences = preferences
-    this.captureTransform = captureTransform
     const listeners = new Set()
     this.notify = () => { for (const listener of listeners) listener() }
     for (const model of models) model.preparation.subscribe(() => {
@@ -334,16 +275,8 @@ class VoiceInput {
     this.notify()
   }
 
-  async transcribe(input, signal) {
-    signal.throwIfAborted()
-    const lifetime = AbortSignal.any([signal, this.runtime.lifetime.signal])
-    const transform = optionalTransform(this.captureTransform, lifetime)
-    const result = await this.active.transcribe(input, signal)
-    lifetime.throwIfAborted()
-    if (!transform || !result.text) return result
-    const transcript = await transform(result)
-    lifetime.throwIfAborted()
-    return transcript
+  transcribe(input, signal) {
+    return this.active.transcribe(input, signal)
   }
 }
 
@@ -362,13 +295,13 @@ export async function registerVoice(ctx, config, target) {
   const catalog = mlx ? MLX_MODELS : ONNX_MODELS
   const models = catalog.map(model => new Recognizer(model, runtime, config))
   const preferences = await openPreferences(ctx)
-  const saved = preferences.get('voice')
-  const legacy = mlx && (config.modelDirectory || (await runtime.store.inspect(MLX_MODELS[0]).catch(() => undefined))?.complete)
-  const fallback = mlx && !legacy ? 'qwen3-asr-0.6b-8bit' : catalog[0].id
-  runtime.selected = models.find(item => item.model.id === saved?.model) ?? models.find(item => item.model.id === fallback)
-  ctx.on?.('miorin/speech/async', () => true)
-  const provider = new VoiceInput(runtime, models, preferences,
-    (signal, advise, retry, refined) => ctx.bail('miorin/speech/transform', signal, advise, retry, refined))
+  const saved = preferences.get('voice')?.model
+  runtime.selected = models.find(item => item.model.id === saved)
+  if (!runtime.selected) {
+    const legacy = mlx && (config.modelDirectory || (await runtime.store.inspect(MLX_MODELS[0]).catch(() => undefined))?.complete)
+    runtime.selected = mlx && !legacy ? models.find(item => item.model.id === 'qwen3-asr-0.6b-8bit') : models[0]
+  }
+  const provider = new VoiceInput(runtime, models, preferences)
   ctx.effect(() => {
     const unregister = ctx.speechToText.register(provider)
     for (const model of models) void model.preparation.inspect()

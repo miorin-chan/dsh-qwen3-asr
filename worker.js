@@ -12,7 +12,6 @@ export class Worker {
     this.pythonPath = pythonPath
     this.modelDirectory = modelDirectory
     this.maxNewTokens = maxNewTokens
-    this.tail = Promise.resolve()
   }
 
   async ensureStarted() {
@@ -78,41 +77,37 @@ export class Worker {
     return session
   }
 
-  transcribe(request, signal) {
-    const result = this.tail.then(async () => {
-      signal.throwIfAborted()
-      const session = await this.ensureStarted()
-      signal.throwIfAborted()
-      if (this.session !== session || session.stopping) throw new Error('Qwen3-ASR worker stopped')
-      return await new Promise((resolve, reject) => {
-        const id = randomUUID()
-        const cancel = (error) => {
-          void this.stop(session)
-          session.complete?.(error)
-        }
-        const abort = () => cancel(signal.reason ?? new Error('Qwen3-ASR transcription cancelled'))
-        const timer = setTimeout(() => cancel(new Error('Qwen3-ASR transcription timed out')), 180_000)
-        session.requestId = id
-        session.complete = (error, message) => {
-          session.requestId = undefined
-          session.complete = undefined
-          clearTimeout(timer)
-          signal.removeEventListener('abort', abort)
-          if (error) reject(error)
-          else resolve(message)
-        }
-        signal.addEventListener('abort', abort, { once: true })
-        session.child.stdin.write(`${JSON.stringify({ id, ...request })}\n`)
-      })
+  // Runtime.run serializes transcriptions and model switches together.
+  async transcribe(request, signal) {
+    signal.throwIfAborted()
+    const session = await this.ensureStarted()
+    signal.throwIfAborted()
+    if (this.session !== session || session.stopping) throw new Error('Qwen3-ASR worker stopped')
+    return await new Promise((resolve, reject) => {
+      const id = randomUUID()
+      const cancel = (error) => {
+        void this.stop(session)
+        session.complete?.(error)
+      }
+      const abort = () => cancel(signal.reason ?? new Error('Qwen3-ASR transcription cancelled'))
+      const timer = setTimeout(() => cancel(new Error('Qwen3-ASR transcription timed out')), 180_000)
+      session.requestId = id
+      session.complete = (error, message) => {
+        session.requestId = undefined
+        session.complete = undefined
+        clearTimeout(timer)
+        signal.removeEventListener('abort', abort)
+        if (error) reject(error)
+        else resolve(message)
+      }
+      signal.addEventListener('abort', abort, { once: true })
+      session.child.stdin.write(`${JSON.stringify({ id, ...request })}\n`)
     })
-    this.tail = result.catch(() => {})
-    return result
   }
 
   async dispose() {
     this.disposed = true
     await this.stop()
-    await this.tail
   }
 
   async stop(session = this.session) {

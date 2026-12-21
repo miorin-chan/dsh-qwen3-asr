@@ -42,7 +42,8 @@ async function exerciseController(t, fixtures, cpuOnly) {
   const runtimeDirectory = join(fixtures, 'runtime')
   const config = cpuOnly ? { runtimeDirectory, cpuOnly } : {
     runtimeDirectory, pythonPath: resolve('.mlx-runtime/venv/bin/python'),
-    modelDirectory: process.env.QWEN3_MLX_LEGACY ?? resolve('.mlx-runtime/model'),
+    ...(process.env.QWEN3_DSH_MODEL_ROOT ? { dataRoot: process.env.QWEN3_DSH_MODEL_ROOT }
+      : { modelDirectory: process.env.QWEN3_MLX_LEGACY ?? resolve('.mlx-runtime/model') }),
   }
   assert.equal((await fetch()).status, 404)
   const mounted = await ctx.plugin(qwen, config)
@@ -59,13 +60,15 @@ async function exerciseController(t, fixtures, cpuOnly) {
   }
   const audioBase64 = (await readFile(join(fixtures, 'canonical/brief.wav'))).toString('base64')
   await assert.rejects(controller.transcribe({ audioBase64: 'Zm9v' }, signal))
-  assert.match((await controller.transcribe({ audioBase64 }, signal)).text, /今天下午三点开会/)
+  const transcript = await controller.transcribe({ audioBase64 }, signal)
+  assert.deepEqual(Object.keys(transcript).sort(), ['audioSeconds', 'inferenceSeconds', 'text'])
+  assert.match(transcript.text, /今天下午[三3]点开会/)
   const target = cpuOnly ? ONNX_MODELS[1] : MLX_MODELS[2]
   const choice = await fetch({ action: 'select', id: target.id })
   assert.equal(choice.status, 200)
   assert.equal((await choice.json()).models.find(m => m.active).id, target.id)
   assert.equal((await fetch({ action: 'cleanup', enabled: true })).status, 400)
-  assert.match((await controller.transcribe({ audioBase64 }, signal)).text, /今天下午三点开会/)
+  assert.match((await controller.transcribe({ audioBase64 }, signal)).text, /今天下午[三3]点开会/)
   await mounted.dispose()
   assert.equal(controller.catalog().providers.length, 0)
   assert.equal((await fetch()).status, 404)

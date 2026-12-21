@@ -9,30 +9,17 @@
 - [CPU 跨平台验证](CPU-VERIFICATION.md)记录运行环境、两款 ONNX 模型和长录音的复测方式。
 - [第三方资源](../THIRD-PARTY-NOTICES.md)记录控件和图标的来源及许可。
 
-## 可选的转写后处理接口
+## 原生语音接口
 
-千问在每次识别开始时调用 `ctx.bail('miorin/speech/transform', signal, advise, retry, refined)`，固定本次处理函数。
-函数仍只接收本段转写文字，返回 `string | Promise<string>`。没有监听、处理失败、超时或返回空白时保留原文。
-取消识别时终止本次请求。
+千问通过 `ctx.speechToText.register` 注册一个 `host-local` 引擎。
+`qwen3-asr-1.7b` 是 DSH 已保存的引擎标识。实际模型、支持的语言和准备状态以原生服务快照为准。
+输入框沿用 DSH 语音通道，不需要探测千问或调用模型管理接口来转写。
 
-处理函数可以在返回前调用 `advise(items)`，传入本次修改的 `{ before: string, after: string }[]`。
-千问每批只检查前三项，每次最多保留三对差异，每侧最多 80 个 UTF-16 码元。
-任一侧可为空，超长或无差异的项会跳过。
-只有成功改动文字时，千问才在本次转写结果上附加 `dictationAdvisories` 数组，保留原有文字和计时字段。
-提醒不会混入草稿文字。客户端应在对应结果成功插入后读取可选字段，传输层或客户端不支持该扩展时照常使用文字。
+Host 调用方将整段 WAV 交给 `ctx.speechToText.resolve({ audio })`，
+再将得到的 `spec` 和取消信号传给 `ctx.speechToText.transcribe(spec, signal)`。
+成功结果仅含 `text`、`audioSeconds`、`inferenceSeconds`。
+音频只交给所选引擎，出错或取消时不转发到其他服务。
 
-用户选择手动润色或自动润色失败时，处理函数可以调用 `retry(ticket)`，然后正常返回未改动的非空转写原文。
-此时千问在本次结果上附加 `dictationRetry`，供用户点按按钮润色本次听写。
-凭据必须是 64 个小写十六进制字符。
-千问只在本次处理期间接收凭据，不写入日志或存储。
-
-规则或模型处理成功时，处理函数可在返回前调用 `refined()`。
-只有本次处理期间收到该标记，且处理函数正常返回有改动的非空文字，
-千问才将本段原文附在结果的 `dictationOriginal` 字段中，供客户端撤销润色。
-该字段可与 `dictationAdvisories` 一同返回。
-已标记但文字未变时，只附加 `dictationProcessed: true`，供输入框继续检查本地词条。
-原文模式不带标记。千问不缓存原文，也不将其写入日志或存储。
-
-`dictationRetry` 与上述字段互斥。返回原文并提供重试凭据时，优先传递凭据。
-处理函数抛出异常、返回无效结果、超过千问等待上限或识别被取消时，均不传递这些字段。
-三个回调都可省略，旧版处理函数仍可只返回文字。
+模型选择存在当前配置档的 `qwen3_asr` 版本 1，表 `choices` 中键 `voice` 的 `model` 字段。
+切换只更新该字段，保留已有记录的其他内容。
+文件清单来自磁盘。

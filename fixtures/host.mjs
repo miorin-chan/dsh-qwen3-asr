@@ -22,12 +22,14 @@ export async function mount(config = {}, records = new Map(), target) {
   }
   const ctx = {
     speechToText,
-    bail() {},
     sandboxPolicy: { resolve: () => ({ mode: 'workspace-write' }) },
     effect(init) { effects.push(init()) },
     inject(names, init) { if (names.every(name => name in ctx)) init(ctx) },
     storageDomain: {
-      async open({ tables }) {
+      async open({ name, version, tables }) {
+        assert.equal(name, 'qwen3_asr')
+        assert.equal(version, 1)
+        assert.deepEqual(Object.keys(tables), ['choices'])
         return {
           table: () => ({
             get: key => records.get(key),

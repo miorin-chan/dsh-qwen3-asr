@@ -19,10 +19,6 @@ Setup uses the system `tar.exe` on Windows and `/usr/bin/tar` on Linux.
 The pinned CPU packages require a modern x64 processor (x86-64-v2 or newer) or ARM64.
 Windows also needs the Microsoft Visual C++ runtime for the host architecture.
 
-If upgrading from the combined version, find automatic cleanup, glossary settings
-and draft previews in the separate **Dictation refine** plugin.
-Voice input works independently.
-
 ## Setup
 
 1. In **Plugins**, enable the built-in **Voice input** and **Voice input (Qwen3-ASR)**.

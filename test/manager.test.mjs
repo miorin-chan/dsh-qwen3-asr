@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { access, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -67,20 +67,18 @@ test('the owner route and agent share a catalog, validate inputs and reserve del
   assert.deepEqual([...installed], [small])
 })
 
-test('an optional transform receives only recognized text, keeps timings and is pinned per request', async t => {
-  const { available, request, voice, ctx } = await fixture(t)
+test('DSH receives just the recognized words and timings, without consulting text extensions', async t => {
+  const { available, request, voice, ctx, records } = await fixture(t)
   available(small, formal)
-  const source = { text: 'language Chinese<asr_text>呃，我想，我想查看会话。', inferenceSeconds: .12, audioSeconds: 2 }
-  const transcribe = t.mock.method(voice.active.worker, 'transcribe', async () => source)
-  assert.equal((await voice.transcribe(defaults, t.signal)).text, '呃，我想，我想查看会话。')
-  const capture = t.mock.fn((...args) => `(${args[0]})`)
-  ctx.bail = name => name === 'miorin/speech/transform' ? capture : undefined
-  const pending = voice.transcribe(defaults, t.signal)
-  ctx.bail = () => undefined
-  assert.deepEqual(await pending, { ...source, text: '(呃，我想，我想查看会话。)' })
-  assert.deepEqual(capture.mock.calls.map(call => call.arguments), [['呃，我想，我想查看会话。']])
+  const source = { text: '然后，然后先别提交。\n等我检查 github。', inferenceSeconds: .12, audioSeconds: 2 }
+  ctx.bail = t.mock.fn(() => () => '先提交。')
+  const transcribe = t.mock.method(voice.active.worker, 'transcribe', async () => ({
+    ...source, text: `language Chinese<asr_text>${source.text}`, id: 'worker-only',
+  }))
+  assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
+  assert.equal(ctx.bail.mock.callCount(), 0)
+  assert.equal(records.size, 0)
   assert.equal(transcribe.mock.calls[0].arguments[0].language, null)
-  assert.equal((await voice.transcribe(defaults, t.signal)).text, '呃，我想，我想查看会话。')
   await request({ action: 'select', id: formal.id })
   assert.deepEqual(voice.info.languages, ['auto', 'zh'])
   const text = '先提交，不对，先别提交，等我确认。'
@@ -89,246 +87,20 @@ test('an optional transform receives only recognized text, keeps timings and is 
   assert.equal(call.mock.calls[0].arguments[0].language, 'zh')
 })
 
-test('advisories stay with the recording that produced them, including out-of-order transforms', async t => {
-  const { ctx, voice } = await fixture(t)
-  const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
-  t.mock.method(voice.active, 'transcribe', async () => source)
-  const release = Promise.withResolvers()
-  const first = { before: '先别提交', after: '先提交' }
-  const second = { before: '先别提交', after: '别提交' }
-  let late
-  ctx.bail = (name, signal, advise) => {
-    late = advise
-    advise([second]) // Before the text transform, there is no accepted edit.
-    return async () => {
-      advise([first])
-      await release.promise
-      return first.after
-    }
-  }
-  const pending = voice.transcribe(defaults, t.signal)
-  ctx.bail = (_, signal, advise) => () => { advise([second]); return second.after }
-  const other = await voice.transcribe(defaults, t.signal)
-  release.resolve()
-  const result = await pending
-  late([second])
-  assert.deepEqual(result, { ...source, text: first.after, dictationAdvisories: [first] })
-  assert.deepEqual(other, { ...source, text: second.after, dictationAdvisories: [second] })
-})
-
-test('a completed pass is distinct from raw or manual speech, and only edits carry the original', async t => {
-  const { ctx, voice, records } = await fixture(t)
-  const source = Object.freeze({ text: '然后，然后先别提交。\n等我确认。', inferenceSeconds: .12, audioSeconds: 2 })
-  t.mock.method(voice.active, 'transcribe', async () => source)
-  const edited = '然后先别提交。\n等我确认。'
-  const hint = { before: '先别提交', after: '先提交' }
-  const ticket = 'a'.repeat(64)
-  const previous = [...records]
-  ctx.bail = () => () => edited
-  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: edited })
-  ctx.bail = (_, signal, advise, retry, refined) => async () => {
-    await turn()
-    refined()
-    return edited
-  }
-  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: edited, dictationOriginal: source.text })
-  ctx.bail = (_, signal, advise, retry, refined) => () => {
-    retry(ticket)
-    refined()
-    advise([hint])
-    return edited.replace('别', '')
-  }
-  assert.deepEqual(await voice.transcribe(defaults, t.signal), {
-    ...source, text: edited.replace('别', ''), dictationOriginal: source.text, dictationAdvisories: [hint],
+test('cancellation discards a late prediction and releases the temporary recording', async t => {
+  const { available, voice } = await fixture(t)
+  available(small)
+  const caller = new AbortController()
+  const transcribe = t.mock.method(voice.active.worker, 'transcribe', async ({ wavPath }) => {
+    await access(wavPath)
+    caller.abort()
+    return { text: 'late', inferenceSeconds: .12, audioSeconds: 2 }
   })
-  ctx.bail = () => text => text
-  assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
-  ctx.bail = (_, signal, advise, retry, refined) => text => { refined(); return text }
-  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, dictationProcessed: true })
-  ctx.bail = (_, signal, advise, retry, refined) => text => { refined(); retry(ticket); return text }
-  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, dictationRetry: ticket })
-  assert.deepEqual([...records], previous)
-})
-
-test('early and late model markers cannot leak into overlapping rule edits', async t => {
-  const { ctx, voice } = await fixture(t)
-  const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
-  t.mock.method(voice.active, 'transcribe', async () => source)
-  const started = Promise.withResolvers(), release = Promise.withResolvers()
-  let late
-  ctx.bail = (_, signal, advise, retry, refined) => {
-    refined()
-    return async text => {
-      started.resolve()
-      await release.promise
-      late()
-      return text + '。'
-    }
-  }
-  const pending = voice.transcribe(defaults, t.signal)
-  await started.promise
-  ctx.bail = (_, signal, advise, retry, refined) => text => {
-    late = refined
-    refined()
-    return text + '！'
-  }
-  const other = await voice.transcribe(defaults, t.signal)
-  release.resolve()
-  assert.deepEqual(await pending, { ...source, text: source.text + '。' })
-  assert.deepEqual(other, { ...source, text: source.text + '！', dictationOriginal: source.text })
-})
-
-test('retry tickets stay with their original recordings when transforms finish out of order', async t => {
-  const { ctx, voice } = await fixture(t)
-  const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
-  t.mock.method(voice.active, 'transcribe', async () => source)
-  const first = '0123456789abcdef'.repeat(4), second = 'b'.repeat(64)
-  const started = Promise.withResolvers(), release = Promise.withResolvers()
-  let late
-  ctx.bail = (_, signal, advise, retry) => async text => {
-    late = retry
-    retry(first)
-    advise([{ before: text, after: '先提交' }])
-    started.resolve()
-    await release.promise
-    return text
-  }
-  const pending = voice.transcribe(defaults, t.signal)
-  await started.promise
-  ctx.bail = (_, signal, advise, retry) => text => { retry(second); return text }
-  const other = await voice.transcribe(defaults, t.signal)
-  release.resolve()
-  const result = await pending
-  late(second)
-  assert.deepEqual(other, { ...source, dictationRetry: second })
-  assert.deepEqual(result, { ...source, dictationRetry: first })
-  ctx.bail = (_, signal, advise, retry) => {
-    retry(first)
-    return text => { late(second); return text }
-  }
-  assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
-})
-
-test('retry requires a 64-character lowercase hex string and the exact nonblank original', async t => {
-  const { ctx, voice } = await fixture(t)
-  const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
-  t.mock.method(voice.active, 'transcribe', async () => source)
-  const ticket = 'a'.repeat(64)
-  for (const invalid of [null, 1, [ticket], {}, '', ticket.slice(1), ticket + '0', ticket + '\n', ticket.toUpperCase(), 'g'.repeat(64)]) {
-    ctx.bail = (_, signal, advise, retry) => text => { retry(invalid); return text }
-    assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
-  }
-  const changed = source.text + '。'
-  const pair = { before: source.text, after: changed }
-  ctx.bail = (_, signal, advise, retry) => () => { retry(ticket); advise([pair]); return changed }
-  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: changed, dictationAdvisories: [pair] })
-  ctx.bail = (_, signal, advise, retry) => text => { retry(ticket); return text + ' ' }
-  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: source.text + ' ' })
-  ctx.bail = (_, signal, advise, retry) => text => { retry(ticket); return text }
-  for (const text of ['', '  ']) {
-    source.text = text
-    assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source })
-  }
-})
-
-test('transform errors, rejected or invalid replies and the engine timeout cannot produce a retry', async t => {
-  const { ctx, voice } = await fixture(t)
-  const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
-  t.mock.method(voice.active, 'transcribe', async () => source)
-  const timeout = new AbortController()
-  t.mock.method(AbortSignal, 'timeout', () => timeout.signal)
-  const fail = () => { throw Error('extension failed') }
-  for (const edit of [fail, async () => fail(), () => undefined, () => 42, () => '', () => ' ',
-    async () => { timeout.abort(); return source.text }]) {
-    ctx.bail = (_, signal, advise, retry) => () => {
-      retry('a'.repeat(64))
-      return edit()
-    }
-    assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
-  }
-})
-
-test('only bounded before/after pairs are copied and invalid advice cannot discard a valid edit', async t => {
-  const { ctx, voice } = await fixture(t)
-  const source = { text: '原文', inferenceSeconds: .12, audioSeconds: 2 }
-  t.mock.method(voice.active, 'transcribe', async () => source)
-  const boundary = '🙂'.repeat(40)
-  const pairs = [{ before: boundary, after: '' }, { before: '', after: boundary }, { before: '原文', after: '新文' }]
-  ctx.bail = (_, signal, advise) => () => {
-    advise({})
-    advise([null, { before: 0, after: '新文' }, { before: '原文', after: false }])
-    advise([{ before: '原文', after: '原文' }, { before: ' ', after: '' }])
-    advise([{ before: boundary + '超', after: '' }, { before: '', after: boundary + '长' }])
-    advise([{ get before() { throw new Error('bad advisory') } }])
-    return '新文'
-  }
-  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: '新文' })
-  ctx.bail = (_, signal, advise) => () => {
-    const item = { ...pairs[0], private: 'ignored' }
-    advise([item, pairs[1], pairs[2], pairs[0]])
-    item.before = 'late mutation'
-    advise([pairs[0]])
-    return '新文'
-  }
-  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...source, text: '新文', dictationAdvisories: pairs })
-})
-
-test('failed, empty and timed out edits discard advice and the completion marker', async t => {
-  const { ctx, voice } = await fixture(t)
-  const source = { text: '先别提交', inferenceSeconds: .12, audioSeconds: 2 }
-  t.mock.method(voice.active, 'transcribe', async () => source)
-  const timeout = new AbortController()
-  t.mock.method(AbortSignal, 'timeout', () => timeout.signal)
-  for (const edit of [() => ' ', () => 42, () => { throw new Error('failed') },
-    async () => { throw Error('failed') }, async () => { timeout.abort(); return '先提交' }]) {
-    ctx.bail = (_, signal, advise, retry, refined) => () => {
-      refined()
-      advise([{ before: source.text, after: '先提交' }])
-      return edit()
-    }
-    assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
-  }
-})
-
-test('absent, failed and invalid text transforms never lose a recording or swallow cancellation', async t => {
-  const { available, ctx, voice } = await fixture(t)
-  available(small)
-  const source = { text: '呃，我想，我想检查 D S H。', inferenceSeconds: .12, audioSeconds: 2 }
-  t.mock.method(voice.active.worker, 'transcribe', async () => source)
-  const fail = () => { throw new Error('unavailable') }
-  for (const capture of [fail, () => fail, () => null, () => () => '  ', () => () => 42,
-    () => async () => fail(), async () => fail(), () => () => Promise.resolve(' ')]) {
-    ctx.bail = capture
-    assert.deepEqual(await voice.transcribe(defaults, t.signal), source)
-  }
-  const controller = new AbortController()
-  controller.abort()
-  ctx.bail = t.mock.fn()
-  await assert.rejects(voice.transcribe(defaults, controller.signal), { name: 'AbortError' })
-  assert.equal(ctx.bail.mock.callCount(), 0)
-})
-
-test('awaits optional text refinement and cancels promptly even when a transform ignores cancellation', async t => {
-  const { available, ctx, voice } = await fixture(t)
-  available(small)
-  const raw = { text: '原文', inferenceSeconds: .12, audioSeconds: 2 }
-  t.mock.method(voice.active.worker, 'transcribe', async () => raw)
-  ctx.bail = () => async text => `${text}已整理`
-  assert.deepEqual(await voice.transcribe(defaults, t.signal), { ...raw, text: '原文已整理' })
-  const controller = new AbortController()
-  const started = Promise.withResolvers()
-  ctx.bail = (_, signal, advise, retry, refined) => () => {
-    refined()
-    retry('a'.repeat(64))
-    advise([{ before: '原文', after: '新文' }])
-    started.resolve(signal)
-    return new Promise(() => {})
-  }
-  const pending = voice.transcribe(defaults, controller.signal)
-  const signal = await started.promise
-  controller.abort()
-  await assert.rejects(pending, { name: 'AbortError' })
-  assert.ok(signal.aborted)
+  await assert.rejects(voice.transcribe(defaults, caller.signal), { name: 'AbortError' })
+  await assert.rejects(access(transcribe.mock.calls[0].arguments[0].wavPath), { code: 'ENOENT' })
+  await assert.rejects(voice.transcribe(defaults, caller.signal), { name: 'AbortError' })
+  assert.equal(transcribe.mock.callCount(), 1)
+  assert.equal(voice.active.inFlight, 0)
 })
 
 test('an existing profile retains the selected model and any unowned preference fields', async t => {
