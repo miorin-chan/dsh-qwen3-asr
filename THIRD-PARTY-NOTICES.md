@@ -1,8 +1,5 @@
 # Third-party notices
 
-- Settings rows use `KnobsPanel` and `KnobRow` from `@miorin/dsh-plugin-knobs-ui@0.1.1`.
-  The browser bundle includes these layouts under the [MIT license](licenses/dsh-plugin-knobs-ui-MIT.txt).
-  DSH supplies React and its own UI controls at runtime.
 - The waveform in `icon.svg` is from DeepSeek Harness's MIT-licensed
   [`@deepseek-ai/dsh-experimental-voice-input-bundle@0.2.2-rc.5`](https://github.com/deepseek-ai/deepseek-harness/tree/main/packages/experimental/voice-input-bundle),
   `packages/experimental/voice-input-bundle/icon.svg`.
