@@ -196,16 +196,20 @@ export class ModelStore {
     return `${standard ? '$DSH_HOME/speech-to-text/qwen3-asr' : 'dataRoot'}/models/${model.id}`
   }
 
+  #record(model, directory, readOnly) {
+    this.#directories.set(model, directory)
+    if (readOnly) this.#readOnly.add(model)
+    else this.#readOnly.delete(model)
+    if (readOnly && directory.startsWith(this.runtime + sep)) this.#fromRuntime.add(model)
+    else this.#fromRuntime.delete(model)
+  }
+
   async inspect(model) {
     this.#checkModel(model)
     if (this.external(model)) return this.#inspectExternal(model)
     const state = await this.#cache.inspect(model.spec, { readOnlyDirectories: this.#readOnlyDirectories(model) })
     await this.#checkOverrideConflict(model, state.directory)
-    this.#directories.set(model, state.directory)
-    if (state.readOnly) this.#readOnly.add(model)
-    else this.#readOnly.delete(model)
-    if (state.readOnly && state.directory.startsWith(this.runtime + sep)) this.#fromRuntime.add(model)
-    else this.#fromRuntime.delete(model)
+    this.#record(model, state.directory, state.readOnly)
     return {
       complete: state.state === 'ready',
       bytes: state.storedBytes,
@@ -238,14 +242,7 @@ export class ModelStore {
         onProgress?.({ resource: path, completedBytes, totalBytes })
       },
     })
-    this.#directories.set(model, directory)
-    if (readOnlyDirectories.includes(directory)) {
-      this.#readOnly.add(model)
-      if (directory.startsWith(this.runtime + sep)) this.#fromRuntime.add(model)
-    } else {
-      this.#readOnly.delete(model)
-      this.#fromRuntime.delete(model)
-    }
+    this.#record(model, directory, readOnlyDirectories.includes(directory))
   }
 
   async remove(model, guard = () => {}, confirmedBytes) {
