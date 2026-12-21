@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "owner": "@miorin/dsh-qwen3-asr",
+  "items": [
+    {
+      "id": "detail",
+      "control": "detail",
+      "title": {
+        "de": "Spracheingabe (Qwen3-ASR)",
+        "en": "Voice input (Qwen3-ASR)",
+        "es": "Entrada de voz (Qwen3-ASR)",
+        "fr": "Saisie vocale (Qwen3-ASR)",
+        "ja": "音声入力（Qwen3-ASR）",
+        "pt": "Entrada de voz (Qwen3-ASR)",
+        "ru": "Голосовой ввод (Qwen3-ASR)",
+        "zh": "语音输入（Qwen3-ASR）"
+      }
+    }
+  ]
+}

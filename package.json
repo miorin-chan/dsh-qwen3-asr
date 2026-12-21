@@ -32,6 +32,7 @@
     "requirements-mlx.txt",
     "requirements-onnx.txt",
     "cordis.patch.yml",
+    "atlas/settings.json",
     "locale/*.json",
     "icon.svg",
     "docs/*.md",
