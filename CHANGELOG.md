@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.3 — 2026-12-21
 
 - Return the native DSH transcript directly.
   Remove optional text processing and private result fields.
