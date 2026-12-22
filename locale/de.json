@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Spracheingabe (Qwen3-ASR)",
-    "description": "Modelle für die lokale Spracherkennung unter macOS, Windows und Linux herunterladen und wechseln.",
-    "detail": "docs/DETAIL.de.md"
+    "description": "Transkribiert Spracheingaben mit Qwen-Sprachmodellen auf Ihrem eigenen Computer. Bei der ersten Einrichtung werden Modell und Laufzeitumgebung heruntergeladen."
   }
 }

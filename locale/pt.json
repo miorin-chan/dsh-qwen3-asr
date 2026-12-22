@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Entrada de voz (Qwen3-ASR)",
-    "description": "Baixe e escolha modelos de voz para transcrever gravações localmente no macOS, Windows e Linux.",
-    "detail": "docs/DETAIL.pt.md"
+    "description": "Transcreve a entrada de voz no seu próprio computador com modelos de voz Qwen. Na primeira configuração, um modelo e seu ambiente de execução são baixados."
   }
 }

@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "音声入力（Qwen3-ASR）",
-    "description": "macOS、Windows、Linux で音声認識モデルをダウンロードして切り替え、録音をローカルで文字起こしできます。",
-    "detail": "docs/DETAIL.ja.md"
+    "description": "Qwen の音声モデルを使い、音声入力を自分のコンピューターで文字起こしします。初回はモデルと実行環境をダウンロードします。"
   }
 }

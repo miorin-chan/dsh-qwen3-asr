@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Saisie vocale (Qwen3-ASR)",
-    "description": "Téléchargez et choisissez des modèles pour transcrire vos enregistrements en local sous macOS, Windows et Linux.",
-    "detail": "docs/DETAIL.fr.md"
+    "description": "Transcrit la saisie vocale sur votre ordinateur avec les modèles vocaux Qwen. La première configuration télécharge un modèle et son environnement d’exécution."
   }
 }

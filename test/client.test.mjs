@@ -100,7 +100,8 @@ test('all manager locales translate the same actions, status messages and named 
     }
     assert.match(entries.unsupported, /Windows/)
     assert.match(entries.unsupported, /2\.27/)
-    const detail = await readFile(new URL('../' + meta.detail, import.meta.url), 'utf8')
-    for (const target of ['Linux', 'Windows', 'Mac']) assert.ok(detail.includes(target), `${locale}: ${target}`)
+    const detail = locale === 'en' ? 'docs/DETAIL.md' : locale === 'zh' ? 'docs/DETAIL.zh.md' : undefined
+    assert.equal(meta.detail, detail, locale)
+    if (detail !== undefined) assert.ok((await readFile(new URL('../' + detail, import.meta.url), 'utf8')).trim(), locale)
   }
 })

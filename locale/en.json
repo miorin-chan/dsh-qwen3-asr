@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Voice input (Qwen3-ASR)",
-    "description": "Download and switch speech models to transcribe recordings locally on macOS, Windows and Linux.",
-    "detail": "docs/DETAIL.en.md"
+    "description": "Transcribe voice input on your own computer with Qwen speech models. The first setup downloads a model and its runtime.",
+    "detail": "docs/DETAIL.md"
   }
 }
