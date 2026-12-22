@@ -51,7 +51,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.4",
-    "@miorin/dsh-plugin-knobs-ui": "0.1.1",
+    "@miorin/dsh-plugin-knobs-ui": "0.1.2",
     "esbuild": "0.28.2",
     "react": "19.3.1"
   },
