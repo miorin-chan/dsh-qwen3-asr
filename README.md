@@ -11,7 +11,6 @@ DSH defaults to 120 seconds and 4 MiB per recording.
 ## Setup
 
 1. In **Plugins**, enable the built-in **Voice input** and **Voice input (Qwen3-ASR)**.
-   If you installed **Voice Modular Improvement Plan**, enable its Qwen entry.
    Open the Qwen plugin page.
 2. Under **Local speech models**, click **Download** next to the recommended **0.6B** model.
    If the files are already on disk but the model shows **Setup needed**, click **Prepare**.
