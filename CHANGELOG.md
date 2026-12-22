@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4 — 2026-12-22
+
+- Expose native plugin details to Atlas, unify third-party notices, shorten the detail page,
+  and align localized copy across eight locales.
+
 ## 0.1.3 — 2026-12-21
 
 - Return the native DSH transcript directly.
