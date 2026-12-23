@@ -1,18 +1,20 @@
 # AGENTS.local
 
-本文件补充 [AGENTS.md](AGENTS.md)。
+This file supplements [AGENTS.md](AGENTS.md).
 
-- 使用说明维护在 [README.md](README.md) 和 [README.zh.md](README.zh.md)，产品设计入口是 [DESIGN.md](DESIGN.md)。
-  实现资料由 [docs/README.md](docs/README.md) 索引。
-- JavaScript Host 入口为 [index.js](index.js)，[runtime.js](runtime.js) 按主机选择并准备运行环境。
-  [worker.js](worker.js) 管理常驻 Python 子进程 [worker.py](worker.py)，执行 MLX 或 ONNX 推理。
-  [manager.js](manager.js) 管理模型选择与操作权限，[models.js](models.js) 维护固定版本、文件大小与 SHA-256 校验。
-  模型设置面板以 [panel.js](panel.js) 为入口，经 `npm run build` 打包为 `client.js`，构建产物不进 Git。
-  后续 TypeScript 迁移独立进行。
-- 包名、插件行 ID 和 provider ID 影响已安装链接或语音选择。
-  改显示名称时只更新 `locale/` 的元数据。
-- 界面默认沿用 DSH 原生样式和交互。模型面板参照原生「语音输入」，优先复用宿主控件、图标和主题变量。
-  只有能通过少量适配跨宿主复用的通用组件，才可以在内部保留自己的设计。
-  DSH 入口和设置仍遵循原生约定。在深浅主题和窄屏下检查两侧留白、控件对齐、键盘焦点和模型准备状态的反馈。
-- 模型、机器专用设置和本地依赖不进 Git。
-  提交前运行 README 中的检查，Markdown 使用 `docs/scripts/reflow`。
+- Keep `README.md` (English) and `README.zh.md` (Chinese) for users; read [DESIGN.md](DESIGN.md)
+  before changing product behavior, and find implementation notes through [docs/README.md](docs/README.md).
+- The JavaScript Host entry is [index.js](index.js).
+  [runtime.js](runtime.js) selects and prepares the runtime for the machine;
+  [worker.js](worker.js) manages the resident Python process [worker.py](worker.py), which runs MLX or ONNX inference.
+- [manager.js](manager.js) handles model selection and permissions, and [models.js](models.js) pins versions,
+  file sizes, and SHA-256 checksums.
+- `npm run build` bundles the settings panel from [panel.js](panel.js) into `client.js`, which Git ignores.
+  Migrate to TypeScript as separate work.
+- The package name, plugin row id, and provider ID affect installed links and voice selection.
+  To change a display name, update only the metadata in `locale/`.
+- Model the settings panel on the native voice input settings, reusing host controls, icons, and theme variables.
+  Check side spacing, control alignment, keyboard focus, and model preparation feedback
+  in light and dark themes and narrow layouts.
+- Keep models, machine-specific settings, and local dependencies out of Git.
+- Before committing, run the checks in the README and format Markdown with `docs/scripts/reflow md <path>`.
