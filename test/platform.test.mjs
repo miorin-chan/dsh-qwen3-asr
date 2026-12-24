@@ -5,8 +5,8 @@ import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import { apply } from '../index.js'
 import { apple, cpu, mount } from '../fixtures/host.mjs'
-import { MLX_MODELS, ONNX_MODELS } from '../models.js'
-import { installRuntime, targetFor } from '../runtime.js'
+import { GGUF_MODELS, MLX_MODELS, ONNX_MODELS } from '../models.js'
+import { installRuntime, targetFor, targetsFor } from '../runtime.js'
 
 const linux = (arch, glibcVersionRuntime) => ({
   platform: 'linux', arch, report: { getReport: () => ({ header: { glibcVersionRuntime } }) },
@@ -26,15 +26,47 @@ async function scratch(t) {
   return root
 }
 
-test('Cordis awaits a non-constructible entry point and CPU-only mode keeps the native installer', () => {
+test('Cordis awaits a non-constructible entry point and target selection prefers transcribe.cpp', () => {
   assert.throws(() => Reflect.construct(Object, [], apply), TypeError)
   const mac = { platform: 'darwin', arch: 'arm64' }
-  const override = targetFor(mac, { cpuOnly: true })
+  const macTargets = targetsFor(mac)
+  assert.deepEqual(macTargets.map(t => t.backend), ['gguf', 'mlx'])
+  assert.equal(macTargets[0].accelerator, 'metal')
+  assert.equal(targetFor(mac).backend, 'gguf')
+  assert.equal(targetFor(mac, { backend: 'mlx' }).backend, 'mlx')
+  assert.equal(targetFor(mac, { pythonPath: '/usr/bin/python3' }).backend, 'mlx')
+  assert.equal(targetFor(mac, { modelDirectory: '/tmp/model' }).backend, 'mlx')
+  const override = targetFor(mac, { cpuOnly: true, backend: 'onnx' })
   assert.equal(override.backend, 'onnx')
   assert.equal(override.archive, apple.archive)
   assert.equal(override.sha256, apple.sha256)
   assert.notEqual(override.venv, apple.venv)
-  assert.equal(targetFor(mac, { cpuOnly: 'false' }).backend, 'mlx')
+  assert.equal(targetFor(mac, { cpuOnly: true }).backend, 'gguf')
+  assert.equal(targetFor(mac, { cpuOnly: true }).accelerator, 'cpu')
+  assert.equal(targetFor(mac, { cpuOnly: true }).cpuOnly, true)
+  assert.equal(targetFor(mac, { cpuOnly: 'false', backend: 'mlx' }).backend, 'mlx')
+
+  const winArm = { platform: 'win32', arch: 'arm64', env: {} }
+  assert.deepEqual(targetsFor(winArm).map(t => t.backend), ['onnx'])
+  assert.equal(targetFor(winArm).backend, 'onnx')
+  const winArmCustom = { platform: 'win32', arch: 'arm64', env: { TRANSCRIBE_LIBRARY: 'C:\\custom\\transcribe.dll' } }
+  assert.deepEqual(targetsFor(winArmCustom).map(t => t.backend), ['gguf', 'onnx'])
+  assert.equal(targetsFor(winArmCustom)[0].tuple, null)
+  assert.equal(targetsFor(winArmCustom)[0].library, 'transcribe.dll')
+
+  for (const [host, expectedTuple, expectedAccel] of [
+    [{ platform: 'darwin', arch: 'arm64', env: {} }, 'darwin-arm64-metal', 'metal'],
+    [{ platform: 'darwin', arch: 'x64', env: {} }, 'darwin-x64-cpu', 'cpu'],
+    [{ platform: 'linux', arch: 'x64', report: linux('x64', '2.27').report, env: {} }, 'linux-x64-cpu-vulkan', 'vulkan'],
+    [{ platform: 'linux', arch: 'arm64', report: linux('arm64', '2.38').report, env: {} }, 'linux-arm64-cpu-vulkan', 'vulkan'],
+    [{ platform: 'win32', arch: 'x64', env: {} }, 'win32-x64-cpu-vulkan', 'vulkan'],
+  ]) {
+    const [first, second] = targetsFor(host)
+    assert.equal(first.backend, 'gguf')
+    assert.equal(first.tuple, expectedTuple)
+    assert.equal(first.accelerator, expectedAccel)
+    assert.equal(second.backend, host.platform === 'darwin' && host.arch === 'arm64' ? 'mlx' : 'onnx')
+  }
 })
 
 test('the six hosts select a matching archive, Python executable, worker and model catalog without installing', async t => {
@@ -42,7 +74,7 @@ test('the six hosts select a matching archive, Python executable, worker and mod
   const hashes = new Set()
   const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected network access') })
   for (const [host, asset, backend] of platforms) {
-    const target = targetFor(host)
+    const target = targetFor(host, { backend })
     const windows = host.platform === 'win32'
     assert.equal(target.backend, backend)
     assert.equal(target.archive, `uv-${asset}.${windows ? 'zip' : 'tar.gz'}`)
@@ -86,6 +118,7 @@ test('the six hosts select a matching archive, Python executable, worker and mod
 test('unsupported architectures, musl and older glibc have no engine or download actions', async t => {
   for (const host of [linux('arm64', undefined), linux('x64', '2.26'), linux('arm', '2.40'),
     { platform: 'win32', arch: 'ia32' }, { platform: 'freebsd', arch: 'x64' }]) {
+    assert.deepEqual(targetsFor(host), [])
     assert.equal(targetFor(host), undefined)
   }
   const root = await scratch(t)
@@ -100,8 +133,8 @@ test('unsupported architectures, musl and older glibc have no engine or download
 test('damaged installer archives are rejected before extraction, with no staging files left', async t => {
   const root = await scratch(t)
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('damaged'))
-  for (const [host] of platforms) {
-    const target = targetFor(host)
+  for (const [host, , backend] of platforms) {
+    const target = targetFor(host, { backend })
     await assert.rejects(installRuntime(target, root, join(root, ...target.python), t.signal), /archive checksum mismatch/)
     assert.equal(fetch.mock.calls.at(-1).arguments[0], `https://github.com/astral-sh/uv/releases/download/0.13.9/${target.archive}`)
     assert.deepEqual(await readdir(root), [])
@@ -150,4 +183,17 @@ test('CPU setup, tool selection, dictation and reuse stay separate from the MLX 
   assert.equal(mac.voice.active.model, MLX_MODELS[0])
   assert.equal(records.get('voice').model, ONNX_MODELS[1].id)
   assert.deepEqual(await readdir(root), [])
+})
+
+test('missing native transcribe.cpp library reports an actionable error without downloading', async t => {
+  const root = await scratch(t)
+  const missingNative = targetFor({ platform: 'win32', arch: 'arm64', env: { TRANSCRIBE_LIBRARY: join(root, 'missing.dll') } })
+  const prevLib = process.env.TRANSCRIBE_LIBRARY
+  t.after(() => {
+    if (prevLib === undefined) delete process.env.TRANSCRIBE_LIBRARY
+    else process.env.TRANSCRIBE_LIBRARY = prevLib
+  })
+  delete process.env.TRANSCRIBE_LIBRARY
+  await assert.rejects(installRuntime({ ...missingNative, tuple: null }, root, undefined, t.signal), /transcribe\.cpp native library is missing/)
+  assert.equal(GGUF_MODELS.length, 4)
 })

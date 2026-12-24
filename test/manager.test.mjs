@@ -3,8 +3,9 @@ import { access, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { apple, mount } from '../fixtures/host.mjs'
-import { MLX_MODELS } from '../models.js'
+import { apple, gguf, mount } from '../fixtures/host.mjs'
+import { GGUF_MODELS, MLX_MODELS } from '../models.js'
+import { Worker } from '../worker.js'
 
 const [legacy, other, small, tiny, formal] = MLX_MODELS
 const audio = new Uint8Array(44)
@@ -213,4 +214,136 @@ test('rechecks the DSH choice just before deleting files', async t => {
   assert.equal(result.error, 'busy')
   assert.ok(installed.has(small))
   assert.equal(result.catalog.models.find(m => m.active).removable, false)
+})
+
+test('multi-backend startup precedence, non-disruptive engine switching and cross-engine worker handoff', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'qwen-multi-'))
+  const records = new Map()
+  const host = await mount({ runtimeDirectory: root }, records, [gguf, apple])
+  t.after(async () => { await host.dispose(); await rm(root, { recursive: true, force: true }) })
+  const { voice, request, tool, ctx } = host
+  await Promise.all(voice.allModels.map(item => item.inspect()))
+  const installed = new Set()
+  for (const runtime of voice.runtimes.values()) {
+    t.mock.method(runtime, 'check', async () => true)
+    t.mock.method(runtime.store, 'inspect', async model => {
+      const complete = installed.has(model)
+      return { complete, bytes: complete ? model.bytes : 0, removable: complete }
+    })
+    t.mock.method(runtime.store, 'remove', async (model, guard) => { guard(); installed.delete(model) })
+  }
+  const initial = await request()
+  assert.equal(initial.backend, 'gguf')
+  assert.equal(initial.accelerator, 'metal')
+  assert.deepEqual(initial.backends, ['gguf', 'mlx'])
+  assert.equal(initial.storedBytes, 0)
+  assert.equal(voice.active.model, GGUF_MODELS[0])
+  assert.ok(tool.parameters.properties.action.enum.includes('backend'))
+  assert.deepEqual(tool.parameters.properties.backend.enum, ['gguf', 'mlx'])
+  assert.equal((await request({ action: 'backend', backend: 'invalid' }, 400)).error, 'invalid')
+
+  // Current GGUF model is unprepared, so switching engine updates voice.active immediately.
+  const toMlx = await request({ action: 'backend', backend: 'mlx' })
+  assert.equal(toMlx.backend, 'mlx')
+  assert.equal(voice.active.model.id, 'qwen3-asr-0.6b-8bit')
+  assert.equal(toMlx.activeModel, undefined)
+  assert.deepEqual(records.get('voice'), { model: 'qwen3-asr-0.6b-8bit', backend: 'mlx' })
+
+  // Mark active MLX model complete and warm. Switching viewed engine keeps MLX active.
+  const mlxModel = voice.active
+  installed.add(mlxModel.model)
+  mlxModel.preparation.set({ phase: 'standby' })
+  const mlxStop = t.mock.method(mlxModel.worker, 'stop', async () => {})
+  t.mock.method(mlxModel.worker, 'ensureStarted', async () => {})
+  await mlxModel.runtime.run(mlxModel, voice.coordinator.lifetime.signal)
+
+  const viewingGguf = await request({ action: 'backend', backend: 'gguf' })
+  assert.equal(viewingGguf.backend, 'gguf')
+  assert.equal(voice.active, mlxModel)
+  assert.deepEqual(viewingGguf.activeModel, {
+    id: mlxModel.model.id, name: mlxModel.model.name, backend: 'mlx',
+  })
+  assert.equal(viewingGguf.storedBytes, mlxModel.model.bytes)
+
+  // Reject engine switching while a download/prepare is active.
+  const ggufModel = voice.models[0]
+  const dlStarted = Promise.withResolvers()
+  t.mock.method(ggufModel.runtime.store, 'download', async (_m, signal) => {
+    dlStarted.resolve()
+    await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+    signal.throwIfAborted()
+  })
+  await request({ action: 'prepare', id: ggufModel.model.id })
+  await dlStarted.promise
+  assert.equal((await request({ action: 'backend', backend: 'mlx' }, 409)).error, 'busy')
+  await request({ action: 'cancel', id: ggufModel.model.id })
+
+  // Preparing and selecting the GGUF model stops the previous MLX worker.
+  installed.add(ggufModel.model)
+  ggufModel.preparation.set({ phase: 'standby' })
+  t.mock.method(ggufModel.worker, 'ensureStarted', async () => {})
+  ctx.sandboxPolicy.resolve = () => ({ mode: 'danger-full-access' })
+  const switched = JSON.parse(await tool.execute({ action: 'select', id: ggufModel.model.id }, { signal: t.signal }))
+  assert.equal(switched.backend, 'gguf')
+  assert.equal(switched.activeModel, undefined)
+  assert.equal(voice.active, ggufModel)
+  assert.equal(mlxStop.mock.callCount(), 1)
+  assert.equal(records.get('voice').model, ggufModel.model.id)
+  assert.equal(records.get('voice').backend, 'gguf')
+
+  // Removing a model on the inactive MLX backend succeeds while GGUF stays active.
+  await request({ action: 'remove', id: mlxModel.model.id, confirmBytes: mlxModel.model.bytes })
+  assert.ok(!installed.has(mlxModel.model) && installed.has(ggufModel.model))
+
+  // Legacy saved profile containing only `{ model }` restores MLX seamlessly.
+  const legacyRecords = new Map([['voice', { model: 'qwen3-asr-0.6b-8bit' }]])
+  const upgraded = await mount({ runtimeDirectory: root }, legacyRecords, [gguf, apple])
+  t.after(upgraded.dispose)
+  assert.equal(upgraded.voice.selectedBackend, 'mlx')
+  assert.equal(upgraded.voice.active.model.id, 'qwen3-asr-0.6b-8bit')
+
+  // Explicit saved backend + model from another engine restores both independently.
+  const splitRecords = new Map([['voice', { backend: 'gguf', model: 'qwen3-asr-0.6b-8bit' }]])
+  const split = await mount({ runtimeDirectory: root }, splitRecords, [gguf, apple])
+  t.after(split.dispose)
+  assert.equal(split.voice.selectedBackend, 'gguf')
+  assert.equal(split.voice.active.model.id, 'qwen3-asr-0.6b-8bit')
+})
+
+test('GGUF worker retries once on CPU after native warmup crash and surfaces Windows VC++ guidance on 0xC0000005', async t => {
+  const makeSession = (outcome) => {
+    const ready = outcome.error ? Promise.reject(outcome.error) : Promise.resolve(outcome.value)
+    ready.catch(() => {})
+    return { ready, closed: Promise.resolve(), stopping: !!outcome.stopping, exitCode: outcome.exitCode, exitSignal: outcome.exitSignal }
+  }
+
+  // Case 1: GPU/Vulkan crash retries once with forceCpu = true.
+  const retryWorker = new Worker({ backend: 'gguf', modelDirectory: () => '/tmp', modelFile: 'm.gguf' })
+  const seen = []
+  t.mock.method(retryWorker, 'start', () => {
+    seen.push(retryWorker.forceCpu)
+    return retryWorker.forceCpu
+      ? makeSession({ value: { warmed: true } })
+      : makeSession({ error: new Error('vulkan crash'), exitSignal: 'SIGSEGV' })
+  })
+  assert.deepEqual(await retryWorker.ensureStarted(), { warmed: true })
+  assert.deepEqual(seen, [false, true])
+
+  // Case 2: Windows 0xC0000005 fails immediately with actionable VC++ Redistributable hint.
+  const avWorker = new Worker({ backend: 'gguf', modelDirectory: () => '/tmp', modelFile: 'm.gguf' })
+  const avCalls = t.mock.method(avWorker, 'start', () => makeSession({ error: new Error('exited (3221225477)'), exitCode: 3221225477 }))
+  await assert.rejects(avWorker.ensureStarted(), /Microsoft Visual C\+\+ 2015-2022 Redistributable 14\.40\+/)
+  assert.equal(avCalls.mock.callCount(), 1)
+
+  // Case 3: Intentional stop (warmup timeout) does not retry on CPU.
+  const stopWorker = new Worker({ backend: 'gguf', modelDirectory: () => '/tmp', modelFile: 'm.gguf' })
+  const stopCalls = t.mock.method(stopWorker, 'start', () => makeSession({ error: new Error('timed out'), stopping: true, exitSignal: 'SIGTERM' }))
+  await assert.rejects(stopWorker.ensureStarted(), /timed out/)
+  assert.equal(stopCalls.mock.callCount(), 1)
+
+  // Case 4: Spawn error without exitCode/exitSignal does not retry on CPU.
+  const spawnWorker = new Worker({ backend: 'gguf', modelDirectory: () => '/tmp', modelFile: 'm.gguf' })
+  const spawnCalls = t.mock.method(spawnWorker, 'start', () => makeSession({ error: new Error('ENOENT') }))
+  await assert.rejects(spawnWorker.ensureStarted(), /ENOENT/)
+  assert.equal(spawnCalls.mock.callCount(), 1)
 })

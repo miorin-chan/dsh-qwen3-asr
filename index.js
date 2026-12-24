@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Worker } from './worker.js'
-import { installRuntime, runtimeReady, targetFor } from './runtime.js'
-import { MLX_MODELS, ONNX_MODELS, ModelStore } from './models.js'
+import { CATALOGS, MLX_MODELS, ModelStore } from './models.js'
+import { installRuntime, runtimeReady, targetsFor } from './runtime.js'
 import { openPreferences, registerManager } from './manager.js'
 
 const LANGUAGES = ['auto', 'zh', 'en', 'yue', 'ja', 'ko']
@@ -29,23 +29,44 @@ function transcriptText(raw) {
     : text
 }
 
-// Downloads may overlap a recording on another model. Only the inference queue owns
-// worker transitions, so a switch cannot interrupt a running transcription.
+// Downloads may overlap a recording on another model. Only the shared inference queue
+// owns worker transitions, so a switch cannot interrupt a running transcription or keep
+// more than one worker process warm across engines.
 class Runtime {
-  constructor(config, target) {
+  constructor(config, target, coordinator) {
     this.target = target
+    this.coordinator = coordinator
+    this.lifetime = coordinator.lifetime
+    this.native = target.backend === 'gguf'
     this.directory = config.runtimeDirectory ?? fileURLToPath(new URL(`./.${target.backend}-runtime/`, import.meta.url))
-    this.python = config.pythonPath ?? join(this.directory, target.venv, ...target.python)
-    if (!isAbsolute(this.python)) throw new Error('Qwen3-ASR pythonPath must be an absolute path')
-    this.managed = config.pythonPath == null
+    if (this.native) {
+      this.python = undefined
+      this.managed = true
+    } else {
+      this.python = config.pythonPath ?? join(this.directory, target.venv, ...target.python)
+      if (!isAbsolute(this.python)) throw new Error('Qwen3-ASR pythonPath must be an absolute path')
+      this.managed = config.pythonPath == null
+    }
     this.status = 'unchecked'
     this.store = new ModelStore({
-      runtimeDirectory: this.directory, modelDirectory: config.modelDirectory,
+      runtimeDirectory: this.directory,
+      modelDirectory: this.native ? undefined : config.modelDirectory,
       dataRoot: config.dataRoot ?? (config.runtimeDirectory == null ? undefined : null),
     })
-    this.lifetime = new AbortController()
-    this.tail = Promise.resolve()
+    this.models = []
   }
+
+  get tail() { return this.coordinator.tail }
+  set tail(value) { this.coordinator.tail = value }
+
+  get current() { return this.coordinator.current }
+  set current(value) { this.coordinator.current = value }
+
+  get installing() { return this.coordinator.installing }
+  set installing(value) { this.coordinator.installing = value }
+
+  get selected() { return this.coordinator.selected }
+  set selected(value) { this.coordinator.selected = value }
 
   check() {
     if (this.status === 'ready') return true
@@ -66,18 +87,20 @@ class Runtime {
       return available
     } finally {
       this.probe = undefined
-      if (this.status !== 'ready') this.status = this.managed ? 'required' : 'invalidPython'
+      if (this.status !== 'ready') {
+        this.status = this.native ? 'missingNative' : this.managed ? 'required' : 'invalidPython'
+      }
     }
   }
 
   run(provider, signal, operation) {
-    const result = this.tail.then(async () => {
+    const result = this.coordinator.tail.then(async () => {
       signal.throwIfAborted()
       if (provider.removing) throw new Error('Model removal in progress')
-      if (this.current !== provider) {
-        await this.current?.worker.stop()
+      if (this.coordinator.current !== provider) {
+        await this.coordinator.current?.worker.stop()
         signal.throwIfAborted()
-        this.current = provider
+        this.coordinator.current = provider
       }
       const setup = provider.preparation
       if (setup.snapshot().phase !== 'ready') {
@@ -100,7 +123,7 @@ class Runtime {
       signal.throwIfAborted()
       return operation?.()
     })
-    this.tail = result.catch(() => {})
+    this.coordinator.tail = result.catch(() => {})
     return result
   }
 }
@@ -200,9 +223,13 @@ class Recognizer {
     this.formal = model.id === 'qwen3-asr-formal-0.6b'
     this.hotwords = (config.hotwords ?? '').split(',').map(word => word.trim()).filter(Boolean)
     this.preparation = new Preparation(this)
+    const gguf = runtime.target.backend === 'gguf'
     this.worker = new Worker({
       backend: runtime.target.backend,
-      pythonPath: runtime.python, modelDirectory: () => runtime.store.directory(model), maxNewTokens: config.maxNewTokens ?? 2048,
+      pythonPath: runtime.python,
+      modelDirectory: () => runtime.store.directory(model),
+      ...(gguf && { modelFile: model.files[0][0], cpuOnly: runtime.target.cpuOnly }),
+      maxNewTokens: config.maxNewTokens ?? 2048,
       onExit: (error) => {
         if (this.preparation.snapshot().phase !== 'ready') return
         if (error) runtime.status = 'unchecked'
@@ -214,7 +241,7 @@ class Recognizer {
       languages: this.formal ? ['auto', 'zh'] : LANGUAGES,
       downloadSources: [SOURCE],
       setupEstimate: {
-        recommendedDiskBytes: model.bytes + 1_000_000_000,
+        recommendedDiskBytes: model.bytes + (gguf ? 200_000_000 : 1_000_000_000),
         expectedMemoryBytes: model.bytes + 2_200_000_000,
         minimumMinutes: 1, maximumMinutes: 30,
       },
@@ -259,14 +286,17 @@ class Recognizer {
 // The original identity is a saved DSH preference. Changing a snapshot must
 // neither add another voice entry nor force the caller to select a new one.
 class VoiceInput {
-  constructor(runtime, models, preferences) {
-    this.runtime = runtime
-    this.models = models
+  constructor(coordinator, runtimes, allModels, selectedBackend, defaultModelFor, preferences) {
+    this.coordinator = coordinator
+    this.runtimes = runtimes
+    this.allModels = allModels
+    this.selectedBackend = selectedBackend
+    this.defaultModelFor = defaultModelFor
     this.preferences = preferences
     const listeners = new Set()
     this.notify = () => { for (const listener of listeners) listener() }
-    for (const model of models) model.preparation.subscribe(() => {
-      if (model === runtime.selected) this.notify()
+    for (const model of allModels) model.preparation.subscribe(() => {
+      if (model === this.coordinator.selected) this.notify()
     })
     this.preparation = {
       snapshot: () => this.active.preparation.snapshot(),
@@ -279,13 +309,32 @@ class VoiceInput {
     }
   }
 
-  get active() { return this.runtime.selected }
+  get viewRuntime() { return this.runtimes.get(this.selectedBackend) }
+  get runtime() { return this.viewRuntime }
+  get models() { return this.viewRuntime.models }
+  get active() { return this.coordinator.selected }
+  get busy() { return !!this.coordinator.installing }
   get info() { return this.active.info }
 
   async save(model) {
     // Leave unowned fields of version 1 intact across model switches.
-    await this.preferences.put('voice', { ...this.preferences.get('voice'), model: model.model.id })
-    this.runtime.selected = model
+    const prev = this.preferences.get('voice')
+    const backend = model.runtime.target.backend
+    await this.preferences.put('voice', {
+      ...prev,
+      model: model.model.id,
+      ...(prev?.backend !== undefined ? { backend } : {}),
+    })
+    this.coordinator.selected = model
+    this.selectedBackend = backend
+    this.notify()
+  }
+
+  async saveBackend(backend, nextSelected = this.active) {
+    const prev = this.preferences.get('voice')
+    await this.preferences.put('voice', { ...prev, model: nextSelected.model.id, backend })
+    this.coordinator.selected = nextSelected
+    this.selectedBackend = backend
     this.notify()
   }
 
@@ -299,31 +348,71 @@ export const inject = ['speechToText', 'storageDomain']
 
 // Cordis treats constructible callbacks as classes and would not await registration.
 export async function apply(ctx, config = {}) {
-  return registerVoice(ctx, config, targetFor(process, config))
+  return registerVoice(ctx, config, targetsFor(process, config))
 }
 
-export async function registerVoice(ctx, config, target) {
-  if (!target) return registerManager(ctx)
-  const runtime = new Runtime(config, target)
-  const mlx = target.backend === 'mlx'
-  const catalog = mlx ? MLX_MODELS : ONNX_MODELS
-  const models = catalog.map(model => new Recognizer(model, runtime, config))
-  const preferences = await openPreferences(ctx)
-  const saved = preferences.get('voice')?.model
-  runtime.selected = models.find(item => item.model.id === saved)
-  if (!runtime.selected) {
-    const legacy = mlx && (config.modelDirectory || (await runtime.store.inspect(MLX_MODELS[0]).catch(() => undefined))?.complete)
-    runtime.selected = mlx && !legacy ? models.find(item => item.model.id === 'qwen3-asr-0.6b-8bit') : models[0]
+export async function registerVoice(ctx, config, targetOrTargets) {
+  const targets = Array.isArray(targetOrTargets)
+    ? targetOrTargets.filter(Boolean)
+    : targetOrTargets ? [targetOrTargets] : []
+  if (targets.length === 0) return registerManager(ctx)
+  const coordinator = {
+    lifetime: new AbortController(),
+    tail: Promise.resolve(),
+    current: undefined,
+    installing: undefined,
+    selected: undefined,
   }
-  const provider = new VoiceInput(runtime, models, preferences)
+  const runtimes = new Map()
+  const allModels = []
+  for (const target of targets) {
+    const runtime = new Runtime(config, target, coordinator)
+    const models = CATALOGS[target.backend].map(model => new Recognizer(model, runtime, config))
+    runtime.models = models
+    runtimes.set(target.backend, runtime)
+    allModels.push(...models)
+  }
+  const defaultModelFor = async (runtime) => {
+    if (runtime.target.backend === 'mlx') {
+      const legacy = config.modelDirectory || (await runtime.store.inspect(MLX_MODELS[0]).catch(() => undefined))?.complete
+      return legacy ? runtime.models[0] : runtime.models.find(item => item.model.id === 'qwen3-asr-0.6b-8bit')
+    }
+    return runtime.models[0]
+  }
+  const preferences = await openPreferences(ctx)
+  const saved = preferences.get('voice')
+  const savedModel = saved?.model && allModels.find(item => item.model.id === saved.model)
+  let selectedBackend
+  if (saved?.backend && runtimes.has(saved.backend)) {
+    selectedBackend = saved.backend
+    coordinator.selected = savedModel ?? await defaultModelFor(runtimes.get(selectedBackend))
+  } else if (savedModel) {
+    coordinator.selected = savedModel
+    selectedBackend = savedModel.runtime.target.backend
+  } else if (config.backend && runtimes.has(config.backend)) {
+    selectedBackend = config.backend
+    coordinator.selected = await defaultModelFor(runtimes.get(selectedBackend))
+  } else if ((config.pythonPath != null || config.modelDirectory != null) && targets.some(t => t.backend !== 'gguf')) {
+    selectedBackend = targets.find(t => t.backend !== 'gguf').backend
+    coordinator.selected = await defaultModelFor(runtimes.get(selectedBackend))
+  } else {
+    selectedBackend = targets[0].backend
+    coordinator.selected = await defaultModelFor(runtimes.get(selectedBackend))
+  }
+  const provider = new VoiceInput(coordinator, runtimes, allModels, selectedBackend, defaultModelFor, preferences)
   ctx.effect(() => {
     const unregister = ctx.speechToText.register(provider)
-    for (const model of models) void model.preparation.inspect()
+    for (const model of allModels) void model.preparation.inspect()
+    for (const runtime of runtimes.values()) {
+      if (runtime.native && runtime.target.platform === process.platform && runtime.target.arch === process.arch) {
+        void runtime.check()
+      }
+    }
     return async () => {
-      runtime.lifetime.abort()
-      await Promise.all([unregister(), ...models.map(model => model.inspect())])
-      await runtime.tail
-      await Promise.all(models.map(model => model.worker.dispose()))
+      coordinator.lifetime.abort()
+      await Promise.all([unregister(), ...allModels.map(model => model.inspect())])
+      await coordinator.tail
+      await Promise.all(allModels.map(model => model.worker.dispose()))
     }
   })
   registerManager(ctx, provider)

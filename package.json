@@ -27,6 +27,8 @@
     "models.js",
     "client.js",
     "worker.js",
+    "worker-gguf.js",
+    "wav.js",
     "worker.py",
     "runtime.js",
     "requirements-mlx.txt",
@@ -48,6 +50,9 @@
   },
   "dependencies": {
     "@miorin/local-model-cache": "0.1.0"
+  },
+  "optionalDependencies": {
+    "transcribe-cpp": "0.6.0"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-client-ui-primitives": "0.4.0-alpha.1",

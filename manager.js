@@ -1,6 +1,10 @@
+const BACKENDS = ['gguf', 'mlx', 'onnx']
 const valueSchema = {
   parse(value) {
     if (typeof value?.model !== 'string') throw new Error('Invalid voice preference')
+    if (value.backend !== undefined && !BACKENDS.includes(value.backend)) {
+      throw new Error('Invalid voice backend preference')
+    }
     return value
   },
   safeParse(value) {
@@ -32,19 +36,35 @@ export function createManager(speech, voice) {
       settled() {},
     }
   }
-  const { runtime, models } = voice
-  const { store, lifetime } = runtime
+  const { lifetime } = voice.coordinator
   const selected = () => speech.snapshot().selection.providerId === voice.info.id
   let mutation
 
   async function catalog() {
-    const files = await Promise.all(models.map(item => store.inspect(item.model).catch(() => null)))
+    const currentRuntime = voice.runtime
+    const allFiles = await Promise.all(voice.allModels.map(item => item.runtime.store.inspect(item.model).catch(() => null)))
+    const fileByItem = new Map(voice.allModels.map((item, index) => [item, allFiles[index]]))
+    const storedBytes = allFiles.reduce((sum, file) => sum + (file?.bytes ?? 0), 0)
     const using = selected()
+    const multi = voice.runtimes.size > 1
     return {
-      backend: runtime.target.backend, runtime: runtime.status, using, busy: !!runtime.installing || !!mutation,
-      models: models.map((item, index) => {
+      backend: currentRuntime.target.backend,
+      runtime: currentRuntime.status,
+      using,
+      busy: !!voice.busy || !!mutation,
+      ...(multi && { backends: [...voice.runtimes.keys()], storedBytes }),
+      ...(currentRuntime.target.accelerator && { accelerator: currentRuntime.target.accelerator }),
+      ...(voice.active.runtime !== currentRuntime && {
+        activeModel: {
+          id: voice.active.model.id,
+          name: voice.active.model.name,
+          backend: voice.active.runtime.target.backend,
+        },
+      }),
+      models: currentRuntime.models.map((item) => {
         const { id, name, bytes } = item.model
-        const file = files[index]
+        const { store } = item.runtime
+        const file = fileByItem.get(item)
         const state = item.preparation.snapshot()
         const active = voice.active === item
         const protectedModel = active && using && file?.complete
@@ -62,6 +82,7 @@ export function createManager(speech, voice) {
 
   async function change(input, item) {
     const { action } = input
+    const { store } = item.runtime
     const info = await store.inspect(item.model)
     lifetime.signal.throwIfAborted()
     if (action === 'remove') {
@@ -90,26 +111,50 @@ export function createManager(speech, voice) {
     }
     // Warm the replacement first. An invalid snapshot or a failed profile write
     // leaves the old model selected and able to wake on its next recording.
-    await runtime.run(item, lifetime.signal)
+    await item.runtime.run(item, lifetime.signal)
     lifetime.signal.throwIfAborted()
     await voice.save(item)
+  }
+
+  async function switchBackend(backend) {
+    const activeInfo = await voice.active.runtime.store.inspect(voice.active.model)
+    lifetime.signal.throwIfAborted()
+    let nextActive = voice.active
+    if (!activeInfo.complete) {
+      const targetRuntime = voice.runtimes.get(backend)
+      const targetFiles = await Promise.all(targetRuntime.models.map(item => targetRuntime.store.inspect(item.model).catch(() => null)))
+      lifetime.signal.throwIfAborted()
+      const completeIndex = targetFiles.findIndex(file => file?.complete)
+      nextActive = completeIndex >= 0 ? targetRuntime.models[completeIndex] : await voice.defaultModelFor(targetRuntime)
+      if (nextActive !== voice.active) await voice.active.worker.stop()
+    }
+    await voice.saveBackend(backend, nextActive)
   }
 
   async function run(input, allowRemoval = false) {
     lifetime.signal.throwIfAborted()
     const action = input?.action
     if (action === 'list') return catalog()
+    if (action === 'backend') {
+      if (typeof input?.backend !== 'string' || !voice.runtimes.has(input.backend)) {
+        throw error('invalid', 'Unknown backend.')
+      }
+      if (mutation || voice.busy) throw busy()
+      mutation = switchBackend(input.backend)
+      try { await mutation } finally { mutation = undefined }
+      return catalog()
+    }
     if (!ACTIONS.includes(action) && !(allowRemoval && action === 'remove')) throw error('invalid', 'Unknown operation.')
-    const item = models.find(entry => entry.model.id === input.id)
+    const item = voice.allModels.find(entry => entry.model.id === input.id)
     if (!item) throw error('invalid', 'Unknown model.')
     if (action === 'cancel') {
       if (item.preparation.downloading) await item.preparation.cancel()
-    } else if (mutation || (runtime.installing && runtime.installing !== item?.preparation)) {
+    } else if (mutation || (voice.busy && voice.coordinator.installing !== item?.preparation)) {
       throw busy()
     } else if (action === 'prepare') {
       item.preparation.prepare()
     } else {
-      if (runtime.installing) throw busy()
+      if (voice.busy) throw busy()
       mutation = change(input, item)
       try { await mutation } finally { mutation = undefined }
     }
@@ -144,15 +189,18 @@ export function registerManager(ctx, voice) {
   ctx.inject(['connection'], child => {
     child.effect(() => child.connection.fetch.register(managerRoute(manager)))
   })
+  const multi = !!voice && voice.runtimes.size > 1
+  const toolActions = multi ? [...ACTIONS, 'backend'] : ACTIONS
   ctx.inject(['tools', 'sandboxPolicy'], child => {
     child.effect(() => child.tools.register({
       name: 'qwen3_asr_models',
-      description: 'List local speech models, runtime status and download progress. Full access is required to prepare, cancel, select or use Qwen for voice input. Deletion requires confirmation in the plugin page.',
+      description: 'List local speech models, runtime status and download progress. Full access is required to prepare, cancel, select, switch engines or use Qwen for voice input. Deletion requires confirmation in the plugin page.',
       parameters: {
         type: 'object', required: ['action'], additionalProperties: false,
         properties: {
-          action: { type: 'string', enum: voice ? ACTIONS : ['list'] },
-          ...(voice && { id: { type: 'string', enum: voice.models.map(item => item.model.id), description: 'Model for prepare, cancel, select or use.' } }),
+          action: { type: 'string', enum: voice ? toolActions : ['list'] },
+          ...(multi && { backend: { type: 'string', enum: [...voice.runtimes.keys()], description: 'Inference engine for the backend action.' } }),
+          ...(voice && { id: { type: 'string', enum: voice.allModels.map(item => item.model.id), description: 'Model for prepare, cancel, select or use.' } }),
         },
       },
       output: { schema: { type: 'string' }, render: (_, text) => [{ type: 'text', text }] },

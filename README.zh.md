@@ -11,7 +11,9 @@ DSH 默认每段上限为 120 秒和 4 MiB。
 1. 在「插件」中启用原生「语音输入」和「语音输入（Qwen3-ASR）」。
 2. 打开千问的「本地语音模型」，在推荐的 **0.6B** 旁点「下载」。
    已有完整文件但显示「待准备」时，点「准备」。
-   首次准备会按需安装 Python 和推理库、下载模型，需访问 GitHub、PyPI 和 Hugging Face。
+   默认使用内置 **transcribe.cpp**（单文件 GGUF，免 Python 运行环境）；首次使用只需从 Hugging Face 下载模型。
+   在「推理引擎」处切换为 **MLX** 或 **ONNX** 时，首次准备会额外安装 Python 和推理库，
+   需访问 GitHub、PyPI 和 Hugging Face。
    下载本身不切换识别服务。
 3. 在已选模型旁点「用于语音输入」。要先换一个模型，点目标行的「选为千问模型」。
    已经使用千问时，点「切换」即可。
@@ -22,32 +24,39 @@ DSH 只显示一个千问引擎，原生「下载并准备」对应千问面板�
 
 ## 选择模型
 
-| DSH 主机 | 推理方式 | 模型文件大小，不含运行环境 |
+| DSH 主机 | 推理引擎与加速 | 模型文件大小，不含运行环境 |
 | --- | --- | --- |
-| Apple Silicon Mac | MLX，Apple GPU | 0.6B 8 位 1.01 GB，4 位 712.8 MB。1.7B 8 位 2.47 GB，4 位 1.61 GB |
-| Intel Mac、Windows 或 Linux | ONNX，CPU | 0.6B Q8 929.5 MB，1.7B Q8 2.31 GB |
+| Apple Silicon Mac | `transcribe.cpp`（默认，Metal GGUF）或 MLX（Apple GPU） | GGUF：0.6B Q8_0 850.4 MB / Q4_K_M 589.6 MB，1.7B Q8_0 2.19 GB / Q4_K_M 1.32 GB；MLX：0.6B 8 位 1.01 GB / 4 位 712.8 MB，1.7B 8 位 2.47 GB / 4 位 1.61 GB |
+| Intel Mac、Windows x64、Linux x64 / ARM64 | `transcribe.cpp`（默认，Intel Mac CPU、Win/Linux Vulkan+CPU）或 ONNX（CPU） | GGUF：0.6B Q8_0 850.4 MB / Q4_K_M 589.6 MB，1.7B Q8_0 2.19 GB / Q4_K_M 1.32 GB；ONNX：0.6B Q8 929.5 MB，1.7B Q8 2.31 GB |
+| Windows ARM64 | ONNX（CPU；设 `TRANSCRIBE_LIBRARY` 可启用自编译 `transcribe.cpp`） | ONNX：0.6B Q8 929.5 MB，1.7B Q8 2.31 GB |
 
-首次使用推荐 0.6B，MLX 默认 8 位。磁盘紧张时可选 4 位。
-想比较识别效果时可试占用更多内存的 1.7B。插件优先恢复当前配置档在这台主机上可用的选择。
-没有已保存的选择时，也会复用已有的原版 MLX 1.7B 8 位模型。
+首次使用推荐 0.6B，GGUF 默认 Q8_0，MLX 默认 8 位。
+磁盘紧张时可选 Q4_K_M 或 4 位。想比较识别效果时可试占用更多内存的 1.7B。
+插件优先恢复当前配置档在这台主机上已保存的引擎和模型选择。
+已有当前模型文件时切换「推理引擎」只切换展示列表，不打断正在使用的模型；
+在目标引擎下已准备的模型点「切换」或「选为千问模型」才会预热并接管。
+没有已保存的选择时，也会兼容旧版配置或已有 MLX 1.7B 8 位模型。
 
 MLX 另提供实验性 **FormalASR 0.6B BF16**（1.58 GB）。
 它只识别中文，模型自身可能将口语改写为书面语。需要尽量贴近原话时，请选常规 Qwen3-ASR。
 千问对识别结果不再做文字改写。
 
 Windows 和 Linux 支持 x64（需 x86-64-v2 或更新指令集）和 ARM64。
-Windows 需系统 `tar.exe` 和匹配架构的 Microsoft Visual C++ 运行库。
-Linux 需 glibc 2.27+ 和 `/usr/bin/tar`。
-Apple Silicon 可通过 `cpuOnly` 使用 CPU 模型。
+Windows 使用默认 `transcribe.cpp` 需安装 Microsoft Visual C++ 2015-2022 Redistributable
+14.40 或更新版本（旧运行库触发 `0xC0000005` 时可升级运行库或切回 ONNX）。
+Linux 需 glibc 2.27+。选用 Python 后端（MLX / ONNX）时，Windows 另需系统 `tar.exe`，Linux 需 `/usr/bin/tar`。
+Apple Silicon 可通过 `cpuOnly` 强制 CPU 模式。
 
 ## 准备、诊断和本地文件
 
-- 看面板顶部的运行环境状态。模型文件齐全仍需准备时，点「准备」检查或安装依赖。
+- 看面板顶部的运行环境状态。内置 `transcribe.cpp` 在独立 Node 子进程中运行，
+  GPU 加载失败或崩溃时自动回退 CPU；若提示缺少运行库，请重装可选依赖或切换至 MLX / ONNX。
+  Python 后端模型文件齐全仍需准备时，点「准备」检查或安装依赖。
   自行指定 `pythonPath` 时，请检查路径和对应推理库，插件不会改动该环境。
 - 下载可取消，重试复用已完成的文件。进度无法更新时点「刷新」读取主机状态。
-  下载其他模型不打断现有转写。
-- 重启后首次听写会加载模型。切换等待当前转写结束，新模型预热成功才保存选择。
-  最多一个推理进程常驻。
+  下载其他模型或切换查看另一引擎不打断现有转写。
+- 重启后首次听写会加载模型。切换模型或跨引擎启用会等待当前转写结束，新模型预热成功才保存选择。
+  所有引擎合计最多一个推理进程常驻。
 - 共用同一 DSH 主目录的安装共享 `$DSH_HOME/speech-to-text/qwen3-asr/models/<model-id>`。
   面板显示相对位置。Python 和依赖留在各自插件的 `.mlx-runtime/` 或 `.onnx-runtime/`。
   旧运行目录里的完整模型通过校验后可原位只读使用，下载也可复用其中通过校验的文件。
@@ -58,5 +67,5 @@ Apple Silicon 可通过 `cpuOnly` 使用 CPU 模型。
 
 [高级配置和测试命令](README.md#configuration)列出路径、识别参数与开发检查。
 `qwen3_asr_models` 可查看模型、运行环境和下载进度。
-准备、取消、选择或启用模型需要完全访问权限。
+准备、取消、选择、切换推理引擎或启用模型需要完全访问权限。
 删除仅限插件页面确认。

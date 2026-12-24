@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { apply, registerVoice } from '../index.js'
 import { targetFor } from '../runtime.js'
 
-export const apple = targetFor({ platform: 'darwin', arch: 'arm64' })
-export const cpu = targetFor({ platform: 'darwin', arch: 'x64' })
+export const gguf = targetFor({ platform: 'darwin', arch: 'arm64' })
+export const apple = targetFor({ platform: 'darwin', arch: 'arm64' }, { backend: 'mlx' })
+export const cpu = targetFor({ platform: 'darwin', arch: 'x64' }, { backend: 'onnx' })
 
 export async function mount(config = {}, records = new Map(), target) {
   const effects = []
@@ -44,9 +45,10 @@ export async function mount(config = {}, records = new Map(), target) {
   }
   if (target === undefined) await apply(ctx, config)
   else await registerVoice(ctx, config, target)
-  assert.equal(providers.size, target === null ? 0 : 1)
+  const expected = target === null || (Array.isArray(target) && target.length === 0) ? 0 : 1
+  assert.equal(providers.size, expected)
   const voice = providers.get('qwen3-asr-1.7b')
-  if (target !== null) assert.ok(voice)
+  if (expected === 1) assert.ok(voice)
   assert.equal(route.path, '/api/qwen3-asr/models')
   async function request(body, status = 200) {
     const result = await route.fetch(new Request('http://localhost' + route.path, body && {

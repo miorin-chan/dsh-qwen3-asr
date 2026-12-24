@@ -1,37 +1,86 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
 const WORKER_PATH = fileURLToPath(new URL('./worker.py', import.meta.url))
+const GGUF_WORKER_PATH = fileURLToPath(new URL('./worker-gguf.js', import.meta.url))
+const WINDOWS_AV_CODES = new Set([3221225477, -1073741819])
 
 export class Worker {
-  constructor({ backend, pythonPath, modelDirectory, maxNewTokens, onExit }) {
+  constructor({ backend, pythonPath, nodePath = process.execPath, modelDirectory, modelFile, cpuOnly = false, maxNewTokens, onExit }) {
     this.backend = backend
     this.onExit = onExit
     this.pythonPath = pythonPath
+    this.nodePath = nodePath
     this.modelDirectory = modelDirectory
+    this.modelFile = modelFile
+    this.cpuOnly = cpuOnly
+    this.forceCpu = false
     this.maxNewTokens = maxNewTokens
+  }
+
+  enhanceError(error, exitCode) {
+    if (this.backend === 'gguf' && WINDOWS_AV_CODES.has(exitCode)) {
+      return new Error(
+        `transcribe.cpp native access violation (0xC0000005). Install Microsoft Visual C++ 2015-2022 Redistributable 14.40+ or switch to ONNX. (${error.message})`,
+        { cause: error },
+      )
+    }
+    return error
   }
 
   async ensureStarted() {
     if (this.session?.stopping) await this.session.closed
     if (this.disposed) throw new Error('Qwen3-ASR worker was disposed')
-    return await (this.session ?? this.start()).ready
+    const session = this.session ?? this.start()
+    try {
+      return await session.ready
+    } catch (error) {
+      if (this.backend !== 'gguf' || this.disposed || session.stopping) throw error
+      if (WINDOWS_AV_CODES.has(session.exitCode)) {
+        throw this.enhanceError(error, session.exitCode)
+      }
+      if (!this.cpuOnly && !this.forceCpu && (session.exitCode !== undefined || session.exitSignal !== undefined)) {
+        this.forceCpu = true
+        await session.closed
+        if (this.disposed) throw new Error('Qwen3-ASR worker was disposed')
+        const retry = this.session ?? this.start()
+        try {
+          return await retry.ready
+        } catch (retryError) {
+          throw this.enhanceError(retryError, retry.exitCode)
+        }
+      }
+      throw error
+    }
   }
 
   start() {
-    const child = spawn(this.pythonPath, ['-I', '-X', 'utf8', '-u', WORKER_PATH], {
+    const gguf = this.backend === 'gguf'
+    const command = gguf ? this.nodePath : this.pythonPath
+    const args = gguf ? [GGUF_WORKER_PATH] : ['-I', '-X', 'utf8', '-u', WORKER_PATH]
+    const env = gguf
+      ? {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: '1',
+          // The store resolves shared versus legacy files during the asynchronous probe.
+          QWEN3_MODEL_PATH: join(this.modelDirectory(), this.modelFile),
+          QWEN3_CPU_ONLY: this.cpuOnly || this.forceCpu ? '1' : '0',
+        }
+      : {
+          ...process.env,
+          HF_HUB_OFFLINE: '1',
+          TRANSFORMERS_OFFLINE: '1',
+          QWEN3_BACKEND: this.backend,
+          // The store resolves shared versus legacy files during the asynchronous probe.
+          QWEN3_MODEL_DIR: this.modelDirectory(),
+          QWEN3_MAX_NEW_TOKENS: String(this.maxNewTokens),
+        }
+    const child = spawn(command, args, {
       windowsHide: true,
-      env: {
-        ...process.env,
-        HF_HUB_OFFLINE: '1',
-        TRANSFORMERS_OFFLINE: '1',
-        QWEN3_BACKEND: this.backend,
-        // The store resolves shared versus legacy files during the asynchronous probe.
-        QWEN3_MODEL_DIR: this.modelDirectory(),
-        QWEN3_MAX_NEW_TOKENS: String(this.maxNewTokens),
-      },
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     const session = { child, stderr: '', warmed: false, stopping: false }
@@ -67,6 +116,8 @@ export class Worker {
     session.closed = new Promise((closed) => {
       child.once('close', (code, signal) => {
         lines.close()
+        session.exitCode = code ?? undefined
+        session.exitSignal = signal ?? undefined
         if (this.session === session) this.session = undefined
         const error = new Error(`Qwen3-ASR ${this.backend} worker exited (${code ?? signal}): ${session.stderr.trim()}`)
         fail(error)

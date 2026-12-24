@@ -18,6 +18,7 @@ Host 调用方将整段 WAV 交给 `ctx.speechToText.resolve({ audio })`，
 成功结果仅含 `text`、`audioSeconds`、`inferenceSeconds`。
 音频只交给所选引擎，出错或取消时不转发到其他服务。
 
-模型选择存在当前配置档的 `qwen3_asr` 版本 1，表 `choices` 中键 `voice` 的 `model` 字段。
-切换只更新该字段，保留已有记录的其他内容。
+模型选择存在当前配置档的 `qwen3_asr` 版本 1，表 `choices` 中键 `voice` 的 `model` 字段（切换引擎时一并记录 `backend`）。
+切换只更新自有字段，保留已有记录的其他内容。默认引擎为 `transcribe.cpp`（`gguf`，
+通过独立 Node 子进程 `worker-gguf.js` 与 `wav.js` 加载单文件 GGUF 权重），并可在受支持主机上切换为 `mlx` 或 `onnx`。
 文件清单来自磁盘。

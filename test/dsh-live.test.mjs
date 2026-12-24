@@ -40,7 +40,7 @@ async function exerciseController(t, fixtures, cpuOnly) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }), peer)
   const runtimeDirectory = join(fixtures, 'runtime')
-  const config = cpuOnly ? { runtimeDirectory, cpuOnly } : {
+  const config = cpuOnly ? { runtimeDirectory, cpuOnly, backend: 'onnx' } : {
     runtimeDirectory, pythonPath: resolve('.mlx-runtime/venv/bin/python'),
     ...(process.env.QWEN3_DSH_MODEL_ROOT ? { dataRoot: process.env.QWEN3_DSH_MODEL_ROOT }
       : { modelDirectory: process.env.QWEN3_MLX_LEGACY ?? resolve('.mlx-runtime/model') }),

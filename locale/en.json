@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Voice input (Qwen3-ASR)",
-    "description": "Transcribe voice input on your own computer with Qwen speech models. The first setup downloads a model and its runtime.",
+    "description": "Transcribe voice input locally with Qwen speech models via bundled transcribe.cpp. First setup downloads a model; optional MLX or ONNX engines also download a Python runtime.",
     "detail": "docs/DETAIL.md"
   }
 }

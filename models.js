@@ -38,6 +38,25 @@ function snapshot(id, name, repo, revision, entries, common = MLX_FILES) {
   })
 }
 
+export const GGUF_MODELS = Object.freeze([
+  snapshot('qwen3-asr-0.6b-gguf', 'Qwen3-ASR 0.6B (transcribe.cpp, Q8_0)',
+    'handy-computer/Qwen3-ASR-0.6B-gguf', '7e7c69a577fa2725dfedbe34b5e999336e30a19b', [
+      ['Qwen3-ASR-0.6B-Q8_0.gguf', 850_423_456, 'f081b2d5e23bd669d92cc331d722a8a0681943b8e6f34b48996fd5c319b5acd8'],
+    ], []),
+  snapshot('qwen3-asr-0.6b-q4-gguf', 'Qwen3-ASR 0.6B (transcribe.cpp, Q4_K_M)',
+    'handy-computer/Qwen3-ASR-0.6B-gguf', '7e7c69a577fa2725dfedbe34b5e999336e30a19b', [
+      ['Qwen3-ASR-0.6B-Q4_K_M.gguf', 589_560_480, '5b58f32a58ffa2c8783e0b0963485623e286e6272d953dfc9e28bc3447dee0c0'],
+    ], []),
+  snapshot('qwen3-asr-1.7b-gguf', 'Qwen3-ASR 1.7B (transcribe.cpp, Q8_0)',
+    'handy-computer/Qwen3-ASR-1.7B-gguf', '0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f', [
+      ['Qwen3-ASR-1.7B-Q8_0.gguf', 2_185_030_624, '9a0d81792dfea2d5f278b8a63deb3ea6e02139ce42c2301f32ea19c4f77526b7'],
+    ], []),
+  snapshot('qwen3-asr-1.7b-q4-gguf', 'Qwen3-ASR 1.7B (transcribe.cpp, Q4_K_M)',
+    'handy-computer/Qwen3-ASR-1.7B-gguf', '0e0a596e3959c3f3f2ab7d443a5b6f0f4a4bba6f', [
+      ['Qwen3-ASR-1.7B-Q4_K_M.gguf', 1_319_830_496, 'b7afe3674f653fa84f712ed2440353c6e7cf7f93697fef76b05a26538b24844e'],
+    ], []),
+])
+
 export const MLX_MODELS = Object.freeze([
   snapshot('qwen3-asr-1.7b', 'Qwen3-ASR 1.7B (MLX, 8-bit)',
     'mlx-community/Qwen3-ASR-1.7B-8bit', 'a8379a2e2f9e313c9292cdf1af4055ab56d50d55', [
@@ -90,7 +109,9 @@ export const ONNX_MODELS = Object.freeze([
     ], ONNX_FILES),
 ])
 
-const KNOWN = new Set([...MLX_MODELS, ...ONNX_MODELS])
+export const CATALOGS = Object.freeze({ gguf: GGUF_MODELS, mlx: MLX_MODELS, onnx: ONNX_MODELS })
+
+const KNOWN = new Set([...GGUF_MODELS, ...MLX_MODELS, ...ONNX_MODELS])
 const LEGACY = MLX_MODELS[0]
 const TMP = resolve(tmpdir())
 const REAL_TMP = realpathSync(TMP)

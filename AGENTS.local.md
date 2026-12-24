@@ -5,8 +5,10 @@ This file supplements [AGENTS.md](AGENTS.md).
 - Keep `README.md` (English) and `README.zh.md` (Chinese) for users; read [DESIGN.md](DESIGN.md)
   before changing product behavior, and find implementation notes through [docs/README.md](docs/README.md).
 - The JavaScript Host entry is [index.js](index.js).
-  [runtime.js](runtime.js) selects and prepares the runtime for the machine;
-  [worker.js](worker.js) manages the resident Python process [worker.py](worker.py), which runs MLX or ONNX inference.
+- [runtime.js](runtime.js) selects and prepares the available engines for the machine (`transcribe.cpp` `gguf`
+  by default on prebuilt platforms, plus Python `mlx` or `onnx`); [worker.js](worker.js) supervises either the
+  isolated Node process [worker-gguf.js](worker-gguf.js) (using [wav.js](wav.js) to parse 16 kHz mono PCM16 WAV)
+  or the resident Python process [worker.py](worker.py).
 - [manager.js](manager.js) handles model selection and permissions, and [models.js](models.js) pins versions,
   file sizes, and SHA-256 checksums.
 - `npm run build` bundles the settings panel from [panel.js](panel.js) into `client.js`, which Git ignores.

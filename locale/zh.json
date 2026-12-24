@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "语音输入（Qwen3-ASR）",
-    "description": "用千问语音模型在本机转写语音输入。首次使用需要下载模型和运行环境。",
+    "description": "用千问语音模型在本机转写语音输入。默认使用内置 transcribe.cpp；首次使用需下载模型，选用 MLX 或 ONNX 时另需下载运行环境。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

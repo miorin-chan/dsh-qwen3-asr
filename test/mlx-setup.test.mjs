@@ -3,14 +3,14 @@ import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { mount } from '../fixtures/host.mjs'
+import { apple, mount } from '../fixtures/host.mjs'
 
 const supported = process.platform === 'darwin' && process.arch === 'arm64'
 const fixture = process.env.QWEN3_MLX_FRESH_SETUP
 
 test('an empty runtime waits for Prepare and joins repeated clicks', { timeout: 5_000 }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'qwen-prepare-test-'))
-  const { provider, dispose } = await mount({ runtimeDirectory: join(dir, 'runtime') })
+  const { provider, dispose } = await mount({ runtimeDirectory: join(dir, 'runtime') }, undefined, apple)
   t.after(async () => { await dispose(); await rm(dir, { recursive: true, force: true }) })
   await provider.inspect()
   assert.equal(provider.preparation.snapshot().phase, 'unprepared')
@@ -39,7 +39,7 @@ test('an empty runtime waits for Prepare and joins repeated clicks', { timeout: 
 test('Prepare never modifies an externally managed Python override', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'qwen-prepare-test-'))
   const runtimeDirectory = join(dir, 'runtime')
-  const { provider, dispose, request } = await mount({ runtimeDirectory, pythonPath: join(dir, 'missing-python') })
+  const { provider, dispose, request } = await mount({ runtimeDirectory, pythonPath: join(dir, 'missing-python') }, undefined, apple)
   t.after(async () => { await dispose(); await rm(dir, { recursive: true, force: true }) })
   await provider.inspect()
   assert.equal((await request()).runtime, 'unchecked')
@@ -56,7 +56,7 @@ test('Prepare installs MLX from scratch, warms it, and transcribes offline', {
   timeout: 25 * 60_000,
 }, async (t) => {
   const dir = await mkdtemp(join(process.env.QWEN3_SETUP_SCRATCH ?? tmpdir(), 'qwen-mlx-fresh-'))
-  const { provider, dispose } = await mount({ runtimeDirectory: dir })
+  const { provider, dispose } = await mount({ runtimeDirectory: dir }, undefined, apple)
   t.after(async () => { await dispose(); await rm(dir, { recursive: true, force: true }) })
   await provider.inspect()
   assert.equal(provider.preparation.snapshot().phase, 'unprepared')

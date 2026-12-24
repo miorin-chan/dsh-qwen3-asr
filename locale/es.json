@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Entrada de voz (Qwen3-ASR)",
-    "description": "Transcribe la entrada de voz en su propio equipo con modelos de voz Qwen. La primera vez se descargan un modelo y su entorno de ejecución."
+    "description": "Transcribe la entrada de voz localmente con modelos Qwen mediante transcribe.cpp incluido. La primera configuración descarga un modelo; los motores opcionales MLX u ONNX también descargan un entorno Python."
   }
 }

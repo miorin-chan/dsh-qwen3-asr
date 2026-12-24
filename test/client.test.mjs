@@ -18,12 +18,13 @@ async function browserModule() {
   assert.equal(registrations.length, 1)
   assert.equal(registrations[0].id, manifest.name)
   assert.equal(typeof registrations[0].factory, 'function')
-  for (const path of ['client.js', 'models.js', 'manager.js', 'worker.py', 'worker.js', 'runtime.js',
+  for (const path of ['client.js', 'models.js', 'manager.js', 'worker.py', 'worker.js', 'worker-gguf.js', 'wav.js', 'runtime.js',
     'requirements-mlx.txt', 'requirements-onnx.txt', 'licenses']) {
     assert.ok(manifest.files.includes(path))
   }
+  assert.equal(manifest.optionalDependencies?.['transcribe-cpp'], '0.6.0')
   assert.doesNotMatch(manifest.files.join(' '), /glossary|cleanup|case-police|lobe-names|wanxiang|asr-polish/)
-  assert.doesNotMatch(code, /conversation\.composer|glossary|dictation-refine|cleanup/)
+  assert.doesNotMatch(code, /conversation\.composer|glossary|dictation-refine|cleanup|transcribe-cpp|koffi/)
   return { manifest, client: registrations[0], code }
 }
 
@@ -95,9 +96,15 @@ test('all manager locales translate the same actions, status messages and named 
     assert.doesNotMatch(meta.description, /1\.7B/)
     assert.match(entries.cpuTip, /ONNX/)
     assert.doesNotMatch(entries.cpuTip, /MLX/)
-    for (const status of ['unchecked', 'checking', 'required', 'invalidPython', 'installing', 'ready']) {
+    for (const status of ['unchecked', 'checking', 'required', 'invalidPython', 'missingNative', 'installing', 'ready']) {
       assert.ok(entries[`runtime_${status}`], `${locale}: ${status}`)
     }
+    for (const key of ['engine', 'ggufMetalTip', 'ggufVulkanTip', 'ggufCpuTip', 'activeOther']) {
+      assert.ok(entries[key], `${locale}: ${key}`)
+    }
+    assert.match(entries.ggufMetalTip, /Metal/)
+    assert.match(entries.ggufVulkanTip, /Vulkan/)
+    assert.match(entries.ggufCpuTip, /GGUF/)
     assert.match(entries.unsupported, /Windows/)
     assert.match(entries.unsupported, /2\.27/)
     const detail = locale === 'en' ? 'docs/DETAIL.md' : locale === 'zh' ? 'docs/DETAIL.zh.md' : undefined

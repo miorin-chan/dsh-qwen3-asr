@@ -14,8 +14,10 @@ DSH defaults to 120 seconds and 4 MiB per recording.
    Open the Qwen plugin page.
 2. Under **Local speech models**, click **Download** next to the recommended **0.6B** model.
    If the files are already on disk but the model shows **Setup needed**, click **Prepare**.
-   First-time setup installs Python and the inference library, then downloads the model.
-   It needs access to GitHub, PyPI and Hugging Face.
+   By default Qwen uses the bundled **transcribe.cpp** engine (single-file GGUF,
+   no Python runtime), so first setup only downloads the model from Hugging Face.
+   If you switch **Inference engine** to **MLX** or **ONNX**, first setup also installs Python
+   and the inference library from GitHub and PyPI.
    Downloading alone leaves the current engine unchanged.
 3. To start using Qwen, click **Use for voice input** next to the selected model.
    To select a different model first, click **Choose for Qwen**.
@@ -30,35 +32,45 @@ DSH lists a single Qwen engine. **Download and prepare** uses the selection on t
 
 ## Choosing a model
 
-| DSH host | Inference | Model files, excluding the runtime |
+| DSH host | Inference engine | Model files, excluding the runtime |
 | --- | --- | --- |
-| Apple Silicon Mac | MLX Audio on the Apple GPU | 0.6B at 8 or 4 bits (1.01 GB or 712.8 MB), 1.7B at 8 or 4 bits (2.47 GB or 1.61 GB) |
-| Intel Mac, Windows or Linux | sherpa-onnx on the CPU | 0.6B Q8 (929.5 MB), 1.7B Q8 (2.31 GB) |
+| Apple Silicon Mac | `transcribe.cpp` (default, Metal GGUF) or MLX Audio (Apple GPU) | GGUF: 0.6B Q8_0 (850.4 MB) / Q4_K_M (589.6 MB), 1.7B Q8_0 (2.19 GB) / Q4_K_M (1.32 GB). MLX: 0.6B at 8/4-bit (1.01 GB / 712.8 MB), 1.7B at 8/4-bit (2.47 GB / 1.61 GB) |
+| Intel Mac, Windows x64, Linux x64 / ARM64 | `transcribe.cpp` (default: CPU on Intel Mac, Vulkan+CPU on Win/Linux) or sherpa-onnx (CPU) | GGUF: 0.6B Q8_0 (850.4 MB) / Q4_K_M (589.6 MB), 1.7B Q8_0 (2.19 GB) / Q4_K_M (1.32 GB). ONNX: 0.6B Q8 (929.5 MB), 1.7B Q8 (2.31 GB) |
+| Windows ARM64 | sherpa-onnx (CPU; set `TRANSCRIBE_LIBRARY` to enable a custom `transcribe.cpp` build) | ONNX: 0.6B Q8 (929.5 MB), 1.7B Q8 (2.31 GB) |
 
-Start with 0.6B (8-bit on MLX). Choose 4-bit to save disk space or try 1.7B if you have more memory.
-Qwen restores your profile's choice when available on this host.
-With no saved choice, it can reuse an existing original MLX 1.7B 8-bit model.
+Start with 0.6B (Q8_0 on `transcribe.cpp`, 8-bit on MLX).
+Choose Q4_K_M or 4-bit to save disk space or try 1.7B if you have more memory.
+Qwen restores your profile's saved engine and model choice when available on this host.
+When your active model is already downloaded, switching **Inference engine** changes the catalog view
+without interrupting dictation; click **Switch** or **Choose for Qwen** on a prepared model
+under the target engine to warm it and take over.
+With no saved choice, it can also reuse an existing original MLX 1.7B 8-bit model.
 
 MLX also offers **FormalASR 0.6B BF16** (1.58 GB), an experimental Chinese-only recognizer.
 The model itself may rephrase speech into written Chinese.
 Choose standard Qwen3-ASR to stay close to the original wording.
 
 Windows and Linux support x64 (x86-64-v2 or newer) and ARM64.
-Windows needs the system `tar.exe` and the Microsoft Visual C++ runtime for the host architecture.
-Linux needs glibc 2.27+ and `/usr/bin/tar`.
+Windows `transcribe.cpp` prebuilds require Microsoft Visual C++ 2015–2022 Redistributable 14.40
+or newer (an older runtime causes `0xC0000005`; upgrade the redistributable or switch to ONNX).
+Linux needs glibc 2.27+. The optional Python backends also need Windows `tar.exe` or Linux `/usr/bin/tar`.
 
 ## Setup status and switching
 
-- The panel shows the backend and runtime status above the models.
-  Click **Prepare** to check or install missing dependencies.
+- The panel shows the active catalog's backend and runtime status above the models.
+  The default `transcribe.cpp` worker runs in an isolated Node subprocess
+  and retries CPU automatically if GPU warmup fails.
+  If it reports missing native libraries, reinstall with optional dependencies enabled or switch engines.
+  For Python backends, click **Prepare** to check or install missing dependencies.
   If you set `pythonPath`, check that interpreter and its inference library.
   Qwen leaves your environment untouched.
 - Cancelling a download keeps completed files for a retry.
   Click **Refresh** if progress stops updating.
-  Downloading another model leaves the current transcription running.
-- One Python worker stays warm across recordings.
+  Downloading another model or browsing the other engine leaves the current transcription running.
+- At most one worker process stays warm across all engines.
   The first recording after a restart loads the model.
-  Switching waits for the current transcription and saves the new choice only after a successful warmup.
+  Switching models or engines waits for the current transcription and saves the new choice only
+  after a successful warmup.
 
 ## Local files and disabling Qwen
 
@@ -88,7 +100,8 @@ Downloaded files stay on disk. You can still choose SenseVoice or cloud recognit
 | `runtimeDirectory` | `.mlx-runtime` or `.onnx-runtime` in the plugin directory | Absolute directory for managed Python and tools |
 | `pythonPath` | Managed Python under `runtimeDirectory` | Absolute path to an environment with the selected backend's dependencies. The plugin never installs into a configured override |
 | `modelDirectory` | unset | Absolute override for the original MLX 1.7B 8-bit model only. External folders cannot be deleted |
-| `cpuOnly` | `false` | Set to `true` on Apple Silicon to use the CPU models instead of MLX |
+| `backend` | `gguf` (or `onnx` on Windows ARM64) | Optional default backend (`gguf`, `mlx` or `onnx`) when no profile preference is saved |
+| `cpuOnly` | `false` | Set to `true` on Apple Silicon to disable GPU acceleration (`gguf` runs on CPU, Python uses `onnx`) |
 | `maxNewTokens` | `2048` | Maximum output tokens per recording |
 | `hotwords` | empty | Optional comma-separated hints for local recognition. The model may repeat these words even if they were never spoken |
 
@@ -103,15 +116,21 @@ Qwen3-ASR accepts `auto`, `zh`, `en`, `yue`, `ja` and `ko`.
 FormalASR uses Chinese for both `auto` and `zh`.
 
 The `qwen3_asr_models` tool lists local models, runtime status and download progress.
-The tool needs full access to prepare a model, cancel a download, select a model or enable Qwen for voice input.
+The tool needs full access to prepare a model, cancel a download, select a model,
+switch engines or enable Qwen for voice input.
 Deletion is available only on the plugin page.
 
 ## Checks
 
 In a source checkout, run `pnpm install --frozen-lockfile` and `npm run build` before linking the plugin in DSH.
-`npm test` builds the browser module and runs the tests.
+`npm test` builds the browser module and runs the tests, including an isolated `transcribe-cpp` backend probe
+when the platform package is installed.
 `npm run check` also checks that the browser build is current.
 Use `npm pack --dry-run --json` to inspect the package.
+
+Set `QWEN3_GGUF_FRESH_SETUP=1` and run `node --test test/gguf-live.test.mjs` for a clean `transcribe.cpp` setup test.
+It downloads `Qwen3-ASR-0.6B-Q8_0.gguf` and the pinned Cantonese clip into a temporary directory,
+transcribes via the isolated worker and removes the directory.
 
 Set `QWEN3_ONNX_FRESH_SETUP=1` and run `node --test test/onnx-live.test.mjs` for a clean CPU setup test.
 It downloads Python, dependencies, the 0.6B model and a pinned Cantonese clip into a temporary directory.

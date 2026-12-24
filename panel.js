@@ -6,8 +6,18 @@ const ns = 'dsh-qwen3-asr'
 const bundle = '@miorin/dsh-qwen3-asr'
 const slot = 'plugins.bundle.config'
 const hints = {
+  'qwen3-asr-0.6b-gguf': 'recommended', 'qwen3-asr-0.6b-q4-gguf': 'light',
   'qwen3-asr-0.6b-8bit': 'recommended', 'qwen3-asr-0.6b-onnx': 'recommended',
   'qwen3-asr-0.6b-4bit': 'light', 'qwen3-asr-formal-0.6b': 'formal',
+}
+
+function formatTitle(name) {
+  return name
+    .replace(' (transcribe.cpp, ', ' · ')
+    .replace(' (MLX, ', ' · ')
+    .replace(' (ONNX, CPU, ', ' · CPU · ')
+    .replace(', experimental', '')
+    .replace(')', '')
 }
 const styles = `
 .q3-models .knobs-head,.q3-models .knobs-control{flex-wrap:wrap}
@@ -30,7 +40,7 @@ function size(n) {
 
 function panel(ui) {
   const { createElement: h, useState, useEffect, useRef } = React
-  const { Button, Modal, StateDot, Tag, Tooltip, IconRefreshOutlineRegular, IconDownloadOutlineRegular, IconTrashOutlineRegular } = ui
+  const { Button, Modal, SegmentedControl, StateDot, Tag, Tooltip, IconRefreshOutlineRegular, IconDownloadOutlineRegular, IconTrashOutlineRegular } = ui
   function Models({ t }) {
     const [list, setList] = useState()
     const [failed, setFailed] = useState()
@@ -121,7 +131,7 @@ function panel(ui) {
       const checking = ['checking', 'waking', 'loading', 'cancelling', 'removing'].includes(phase) || item.preparing || pending?.id === id
       const cancelling = phase === 'cancelling' || pending?.action === 'cancel' && pending.id === id
       const hint = hints[id]
-      const title = item.name.replace(' (MLX, ', ' · ').replace(' (ONNX, CPU, ', ' · CPU · ').replace(', experimental', '').replace(')', '')
+      const title = formatTitle(item.name)
       const measured = phase === 'downloading' && item.total && item.completed < item.total
       const progress = measured ? Math.min(.999, item.completed / item.total) : undefined
       const status = phase === 'removing' || pending?.action === 'remove' && pending.id === id ? t('removing')
@@ -160,20 +170,41 @@ function panel(ui) {
     const close = () => setConfirm(undefined)
     const removable = confirm && list.models.some(m => m.id === confirm.id && m.installed === confirm.installed && m.location === confirm.location && m.removable)
     const unsupported = list?.backend === 'unsupported'
+    const hasEngines = Array.isArray(list?.backends) && list.backends.length > 1
+    const tipKey = list?.backend === 'gguf'
+      ? list.accelerator === 'metal' ? 'ggufMetalTip' : list.accelerator === 'vulkan' ? 'ggufVulkanTip' : 'ggufCpuTip'
+      : list?.backend === 'onnx' ? 'cpuTip' : 'tip'
+    const runtimeLine = list && !unsupported ? `${t(tipKey)} · ${t(`runtime_${list.runtime}`)}` : undefined
     const summaryLine = (text, role) => h('p', { className: `q3-status ${KNOBS_PREVIEW_CLASS}`, role }, text)
     // Keep the recommended small model first without moving rows as selections change.
     const recommended = item => Number(hints[item.id] === 'recommended')
     const rows = list?.models.slice().sort((a, b) => recommended(b) - recommended(a))
+    const storedSize = list?.storedBytes ?? list?.models.reduce((sum, model) => sum + model.installed, 0)
+    const engineRow = hasEngines && h(KnobRow, {
+      key: 'engine',
+      title: t('engine'),
+      description: runtimeLine,
+      control: h(SegmentedControl, {
+        id: 'q3-engine',
+        label: t('engine'),
+        value: list.backend,
+        disabled: busy,
+        options: list.backends.map(b => ({ value: b, label: b === 'gguf' ? 'transcribe.cpp' : b.toUpperCase() })),
+        onChange: backend => void refresh({ action: 'backend', backend }),
+      }),
+    })
     const summary = h('div', { className: `q3-summary ${KNOBS_PREVIEW_CLASS}` },
-      list && !unsupported && t('stored', { size: size(list.models.reduce((sum, model) => sum + model.installed, 0)) }),
+      list && !unsupported && t('stored', { size: size(storedSize) }),
       tool('refresh', IconRefreshOutlineRegular, () => void refresh(), { disabled: !!pending }))
     return h(KnobsPanel, { scope: ns, className: 'q3-models', role: 'region', 'aria-label': t('title'),
       heading: t('title'), headingAction: summary, keepHeadingInAggregate: true, styles },
       unsupported && summaryLine(t('unsupported')),
-      list && !unsupported && summaryLine(`${t(list.backend === 'onnx' ? 'cpuTip' : 'tip')} · ${t(`runtime_${list.runtime}`)}`, 'status'),
+      list && !unsupported && !hasEngines && summaryLine(runtimeLine, 'status'),
+      list?.activeModel && summaryLine(t('activeOther', { name: formatTitle(list.activeModel.name) }), 'status'),
       list && !unsupported && !list.using && summaryLine(t('other')),
       readFailures > 0 ? summaryLine(t('stale'), 'alert') : failed && summaryLine(t(failed), 'alert'),
       !list && !failed && h('progress', { 'aria-label': t('loading') }),
+      engineRow,
       rows?.map(row),
       list?.using && list.models.some(m => m.active && m.complete && !m.external && !protectedRuntime(m)) &&
         summaryLine(t('switchFirst')),
@@ -199,7 +230,7 @@ export function apply(ctx) {
   const available = names => names.every(name => ui?.[name])
   ctx.inject(['slots', 'locale'], function registerModelSettings(ctx) {
     ctx.effect(() => ctx.locale.register(ns, labels))
-    const components = ['Button', 'Modal', 'Tag', 'StateDot', 'Tooltip']
+    const components = ['Button', 'Modal', 'SegmentedControl', 'Tag', 'StateDot', 'Tooltip']
     const view = available(components) ? panel(ui) : undefined
     ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: bundle, locale: ns },
       view ?? (props => props.view === 'page' ? React.createElement('p', { role: 'alert' }, props.t('incompatible')) : null)))

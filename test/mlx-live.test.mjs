@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { mount } from '../fixtures/host.mjs'
+import { apple, mount } from '../fixtures/host.mjs'
 
 const fixtures = process.env.QWEN3_MLX_FIXTURES
 
@@ -10,7 +10,7 @@ test('warms one resident MLX process, then transcribes first, repeated and long 
   skip: !fixtures && 'set QWEN3_MLX_FIXTURES to an absolute path containing brief.wav and long.wav',
   timeout: 90_000,
 }, async (t) => {
-  const { provider, dispose } = await mount()
+  const { provider, dispose } = await mount({}, undefined, apple)
   t.after(dispose)
   const phases = [provider.preparation.snapshot().phase]
   t.after(provider.preparation.subscribe(() => phases.push(provider.preparation.snapshot().phase)))

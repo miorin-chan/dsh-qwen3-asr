@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { mount } from '../fixtures/host.mjs'
 import { ONNX_MODELS } from '../models.js'
+import { targetFor } from '../runtime.js'
 
 const fixtures = process.env.QWEN3_ONNX_FIXTURES
 
@@ -13,7 +14,11 @@ test('both local CPU models keep mixed-language speech through the last sentence
   skip: !fixtures && 'Set QWEN3_ONNX_FIXTURES to a directory with runtime, brief.wav and long.wav',
   timeout: 10 * 60_000,
 }, async t => {
-  const { voice, request, dispose } = await mount({ runtimeDirectory: join(fixtures, 'runtime'), cpuOnly: true })
+  const { voice, request, dispose } = await mount(
+    { runtimeDirectory: join(fixtures, 'runtime'), cpuOnly: true },
+    undefined,
+    targetFor(process, { cpuOnly: true, backend: 'onnx' }),
+  )
   t.after(dispose)
   const brief = await readFile(join(fixtures, 'brief.wav'))
   const long = await readFile(join(fixtures, 'long.wav'))
@@ -55,7 +60,8 @@ test('a clean host installs the native CPU runtime and recognizes Cantonese thro
     await host?.dispose()
     await rm(runtimeDirectory, { recursive: true, force: true })
   })
-  host = await mount({ runtimeDirectory, cpuOnly: process.platform === 'darwin' && process.arch === 'arm64' })
+  const cpuOnly = process.platform === 'darwin' && process.arch === 'arm64'
+  host = await mount({ runtimeDirectory, cpuOnly }, undefined, targetFor(process, { cpuOnly, backend: 'onnx' }))
   const { voice } = host
   await voice.active.inspect()
   assert.equal(voice.active.model, ONNX_MODELS[0])

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Spracheingabe (Qwen3-ASR)",
-    "description": "Transkribiert Spracheingaben mit Qwen-Sprachmodellen auf Ihrem eigenen Computer. Bei der ersten Einrichtung werden Modell und Laufzeitumgebung heruntergeladen."
+    "description": "Transkribiert Spracheingaben lokal mit Qwen-Sprachmodellen über das gebündelte transcribe.cpp. Die erste Einrichtung lädt ein Modell herunter; optionale MLX- oder ONNX-Engines laden zusätzlich eine Python-Laufzeitumgebung."
   }
 }

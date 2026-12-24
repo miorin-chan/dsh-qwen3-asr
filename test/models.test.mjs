@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeF
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { test } from 'node:test'
-import { MLX_MODELS, ONNX_MODELS, ModelStore } from '../models.js'
+import { CATALOGS, GGUF_MODELS, MLX_MODELS, ONNX_MODELS, ModelStore } from '../models.js'
 
 const [legacy, , small] = MLX_MODELS
 const resource = 'generation_config.json'
@@ -25,6 +25,29 @@ async function fixture(t) {
   const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('No network expected') })
   return { dir, runtimeDirectory, store, fetch }
 }
+
+test('GGUF snapshots pin single-file weights, revisions, hashes and stay isolated from modelDirectory', async t => {
+  assert.deepEqual(GGUF_MODELS.map(({ id, bytes }) => [id, bytes]), [
+    ['qwen3-asr-0.6b-gguf', 850_423_456],
+    ['qwen3-asr-0.6b-q4-gguf', 589_560_480],
+    ['qwen3-asr-1.7b-gguf', 2_185_030_624],
+    ['qwen3-asr-1.7b-q4-gguf', 1_319_830_496],
+  ])
+  assert.deepEqual(CATALOGS, { gguf: GGUF_MODELS, mlx: MLX_MODELS, onnx: ONNX_MODELS })
+  const { dir, runtimeDirectory, fetch } = await fixture(t)
+  const dataRoot = join(dir, 'shared')
+  const store = new ModelStore({ runtimeDirectory, dataRoot, modelDirectory: join(dir, 'external-mlx'), retries: 0 })
+  for (const model of GGUF_MODELS) {
+    assert.match(model.revision, /^[0-9a-f]{40}$/)
+    assert.equal(model.files.length, 1)
+    assert.match(model.files[0][0], /\.gguf$/)
+    assert.match(model.sha256[model.files[0][0]], /^[0-9a-f]{64}$/)
+    assert.equal(store.external(model), false)
+    assert.deepEqual(await store.inspect(model), empty)
+    assert.ok(store.directory(model).startsWith(join(dataRoot, 'models', model.id) + sep))
+  }
+  assert.equal(fetch.mock.callCount(), 0)
+})
 
 test('fixed snapshots match the five pinned package sizes and preserve the original provider', () => {
   assert.equal(legacy.name, 'Qwen3-ASR 1.7B (MLX, 8-bit)')
@@ -277,7 +300,7 @@ test('DSH_HOME shares only model files and an explicit dataRoot takes precedence
   assert.equal(custom.directory(legacy), join(dir, 'external'))
   await assert.rejects(custom.remove(legacy), /configured modelDirectory/)
   assert.throws(() => new ModelStore({ runtimeDirectory, dataRoot: 'relative' }), /absolute/)
-  for (const model of [...MLX_MODELS, ...ONNX_MODELS]) {
+  for (const model of [...GGUF_MODELS, ...MLX_MODELS, ...ONNX_MODELS]) {
     assert.deepEqual(await viaEnv.inspect(model), empty)
     assert.deepEqual(await configured.inspect(model), empty)
     assert.deepEqual(await desktop.inspect(model), empty)
