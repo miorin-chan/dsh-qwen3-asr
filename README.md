@@ -99,7 +99,9 @@ Python, tools and virtual environments stay under `.mlx-runtime/` for MLX or `.o
 After changing installations, **Prepare** may still need to install the local runtime.
 
 The plugin checks file sizes and SHA-256 hashes against a pinned version before reusing shared models.
-If a shared model is missing or incomplete, a verified complete copy under the old runtime works in place, read-only.
+Verified models from earlier flat `$DSH_HOME/speech-to-text/qwen3-asr/models/<model-id>` folders are reused
+in place and can be deleted from the panel once not in use, whereas copies inside `runtimeDirectory`
+and external `modelDirectory` overrides remain read-only.
 During a download the plugin can copy verified files from an incomplete old snapshot without modifying the originals.
 Before deleting a model in use, switch models or choose another recognition service.
 Check the model name, path and disk usage before confirming.

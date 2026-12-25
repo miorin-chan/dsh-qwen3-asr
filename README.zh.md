@@ -71,7 +71,9 @@ Apple Silicon 可通过 `cpuOnly` 强制 CPU 模式。
   建议优先填写英文技术专名（例如 `TypeScript, GitHub, DeepSeek, MLX`）；常见中文同音词可能影响无关句子。
 - 共用同一 DSH 主目录的安装共享 `$DSH_HOME/speech-to-text/qwen3-asr/models/<model-id>`。
   面板显示相对位置。Python 和依赖留在各自插件的 `.mlx-runtime/` 或 `.onnx-runtime/`。
-  旧运行目录里的完整模型通过校验后可原位只读使用，下载也可复用其中通过校验的文件。
+  旧扁平 `$DSH_HOME/speech-to-text/qwen3-asr/models/<model-id>` 目录里通过校验的完整模型可原位复用，
+  不再使用时也可在面板删除；`runtimeDirectory` 内的副本与外部 `modelDirectory` 覆盖目录仍为只读。
+  下载也可复用旧快照中通过校验的文件。
 - 删除前先切换正在使用的模型或识别服务，再核对名称、路径和容量。
   删除共享文件会影响其他安装。插件再次校验文件大小和 SHA-256，保护外部模型目录、无关文件和系统 Python。
 - 停用千问会停止推理并移除引擎和模型管理入口，已下载文件保留。

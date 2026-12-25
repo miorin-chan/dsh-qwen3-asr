@@ -114,7 +114,7 @@ function panel(ui) {
           hasList.current = true
           setFailed(undefined)
           setReadFailures(0)
-          setList(data)
+          setList(prev => prev && !body ? { ...data, ...(hotwordsController.current ? { hotwords: prev.hotwords } : {}), ...(idleController.current ? { idleTimeoutMs: prev.idleTimeoutMs } : {}) } : data)
           if (checkingSelection.current && !data.busy) {
             if (!data.models.some(item => item.active && item.id === checkingSelection.current)) setFailed('changed')
             checkingSelection.current = undefined
@@ -235,7 +235,7 @@ function panel(ui) {
       : h(Tooltip, { label: t(key), side: 'top', portal: true },
       h(Button, { variant: 'ghost', size: 'sm', className: 'q3-tool', 'aria-label': t(key),
         disabled: busy, onClick, icon: h(Icon, { size: 16, 'aria-hidden': true }), ...options }))
-    const protectedRuntime = item => item.complete && !item.removable && item.location?.startsWith('runtimeDirectory/')
+    const protectedCache = item => item.complete && !item.removable && !item.external && !(item.active && list.using)
     function row(item) {
       const { id, phase, active, complete, installed, bytes } = item
       const action = name => () => void refresh({ action: name, id })
@@ -255,7 +255,7 @@ function panel(ui) {
         : installed ? t('partial', { size: size(installed) }) : t('missing')
       const retained = installed && !complete && (phase === 'cancelled' || phase === 'failed')
       const details = [size(bytes), status, retained && t('partial', { size: size(installed) }),
-        item.external && t('external'), protectedRuntime(item) && t('runtimeProtected'),
+        item.external && t('external'), protectedCache(item) && t('runtimeProtected'),
         hint && t(hint)].filter(Boolean)
       const state = checking ? 'ongoing' : phase === 'failed' ? 'error' : usable ? 'done' : installed ? 'warning' : 'idle'
       const indicator = h(React.Fragment, null, h(StateDot, { state }), active && h(Tag, {
@@ -396,16 +396,16 @@ function panel(ui) {
       heading: t('title'), headingAction: summary, keepHeadingInAggregate: true, styles },
       unsupported && summaryLine(t('unsupported')),
       list && !unsupported && !hasEngines && summaryLine(runtimeLine, 'status'),
-      list?.activeModel && summaryLine(t('activeOther', { name: formatTitle(list.activeModel.name) }), 'status'),
       list && !unsupported && !list.using && summaryLine(t('other')),
       readFailures > 0 ? summaryLine(t('stale'), 'alert') : failed && summaryLine(t(failed), 'alert'),
       !list && !failed && h('progress', { 'aria-label': t('loading') }),
       engineRow,
+      list?.activeModel && summaryLine(t('activeOther', { name: formatTitle(list.activeModel.name) }), 'status'),
       rows?.map(row),
+      list?.using && list.models.some(m => m.active && m.complete && !m.external && !m.location?.startsWith('runtimeDirectory/')) &&
+        summaryLine(t('switchFirst')),
       hotwordsRow,
       idleRow,
-      list?.using && list.models.some(m => m.active && m.complete && !m.external && !protectedRuntime(m)) &&
-        summaryLine(t('switchFirst')),
       confirm && h(Modal, {
         open: true, tone: 'warning', title: t('confirm'), closeLabel: t('cancel'), onClose: close,
         className: 'q3-remove-modal', contentClassName: 'q3-remove-content',

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { writeFileSync } from 'node:fs'
+import { link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { test } from 'node:test'
+import { defineModel } from '@miorin/local-model-cache'
 import { CATALOGS, GGUF_MODELS, MLX_MODELS, ONNX_MODELS, ModelStore } from '../models.js'
 
 const [legacy, , small] = MLX_MODELS
@@ -380,4 +382,165 @@ test('concurrent installations serialize through the cache lock and reuse verifi
   await assert.rejects(second.remove(small, undefined, 0), { code: 'changed' })
   await second.remove(small, undefined, content.length)
   assert.deepEqual(await first.inspect(small), empty)
+})
+
+function makeTinyModel(id = 'qwen3-asr-tiny-test') {
+  const first = Buffer.from('{"tiny":true}\n')
+  const second = Buffer.from('weights-fixture-bytes')
+  const entries = [
+    ['config.json', first.length, createHash('sha256').update(first).digest('hex')],
+    ['model.bin', second.length, createHash('sha256').update(second).digest('hex')],
+  ]
+  const spec = defineModel({
+    id,
+    source: { type: 'huggingface', repo: 'example/tiny', revision: '0'.repeat(40) },
+    files: entries.map(([path, bytes, sha256]) => ({ path, bytes, sha256 })),
+  })
+  const model = Object.freeze({
+    id,
+    name: 'Tiny test fixture',
+    repo: 'example/tiny',
+    revision: '0'.repeat(40),
+    spec,
+    bytes: entries.reduce((sum, [, bytes]) => sum + bytes, 0),
+    files: Object.freeze(entries.map(([file, bytes]) => Object.freeze([file, bytes]))),
+    sources: Object.freeze(Object.fromEntries(entries.map(([file]) => [file, file]))),
+    sha256: Object.freeze(Object.fromEntries(entries.map(([file, , hash]) => [file, hash]))),
+  })
+  return { model, payloads: new Map([['config.json', first], ['model.bin', second]]) }
+}
+
+async function writeFlat(folder, payloads) {
+  await mkdir(folder, { recursive: true })
+  for (const [name, data] of payloads) await writeFile(join(folder, name), data)
+}
+
+test('flat shared-root snapshots are reusable, removable, preserve unrelated files and enforce deletion guards', async t => {
+  const { dir, runtimeDirectory, fetch } = await fixture(t)
+  const { model, payloads } = makeTinyModel()
+  const dataRoot = join(dir, 'shared')
+  const flatDir = join(dataRoot, 'models', model.id)
+  const store = new ModelStore({ runtimeDirectory, dataRoot, retries: 0, models: [model] })
+
+  assert.throws(() => store.directory(small), /Unknown/)
+  await writeFlat(flatDir, payloads)
+  await writeFile(join(flatDir, 'notes.txt'), 'keep me')
+  assert.deepEqual(await store.inspect(model), { complete: true, bytes: model.bytes, removable: true })
+  assert.equal(store.directory(model), flatDir)
+  assert.equal(store.location(model), `dataRoot/models/${model.id}`)
+
+  const skippedGuard = t.mock.fn()
+  await assert.rejects(store.remove(model, skippedGuard, model.bytes - 1), { code: 'changed' })
+  assert.equal(skippedGuard.mock.callCount(), 0)
+  for (const [name, data] of payloads) assert.deepEqual(await readFile(join(flatDir, name)), data)
+
+  const failingGuard = t.mock.fn(() => { throw new Error('Model in use') })
+  await assert.rejects(store.remove(model, failingGuard, model.bytes), /Model in use/)
+  assert.equal(failingGuard.mock.callCount(), 1)
+  for (const [name, data] of payloads) assert.deepEqual(await readFile(join(flatDir, name)), data)
+
+  // Synchronous mutation simulates a race between SHA-256 verification and unlink.
+  const syncDataRoot = join(dir, 'sync-shared')
+  const syncFlat = join(syncDataRoot, 'models', model.id)
+  const syncStore = new ModelStore({ runtimeDirectory, dataRoot: syncDataRoot, retries: 0, models: [model] })
+  await writeFlat(syncFlat, payloads)
+  const racingGuard = t.mock.fn(() => {
+    writeFileSync(join(syncFlat, 'config.json'), Buffer.concat([payloads.get('config.json'), Buffer.from('!')]))
+  })
+  await assert.rejects(syncStore.remove(model, racingGuard, model.bytes), { code: 'changed' })
+  assert.equal(racingGuard.mock.callCount(), 1)
+  assert.deepEqual(await readFile(join(syncFlat, 'model.bin')), payloads.get('model.bin'))
+
+  const okGuard = t.mock.fn()
+  await store.remove(model, okGuard, model.bytes)
+  assert.equal(okGuard.mock.callCount(), 1)
+  assert.deepEqual(await readdir(flatDir), ['notes.txt'])
+  assert.equal(await readFile(join(flatDir, 'notes.txt'), 'utf8'), 'keep me')
+  assert.deepEqual(await store.inspect(model), empty)
+
+  // Standard DSH_HOME layout reports symbolic $DSH_HOME path and removes an empty folder cleanly.
+  const stdRoot = join(dir, 'home', 'speech-to-text', 'qwen3-asr')
+  const stdFlat = join(stdRoot, 'models', model.id)
+  const stdStore = new ModelStore({ runtimeDirectory, dataRoot: stdRoot, retries: 0, models: [model] })
+  await writeFlat(stdFlat, payloads)
+  assert.deepEqual(await stdStore.inspect(model), { complete: true, bytes: model.bytes, removable: true })
+  assert.equal(stdStore.location(model), `$DSH_HOME/speech-to-text/qwen3-asr/models/${model.id}`)
+  await stdStore.remove(model, undefined, model.bytes)
+  await assert.rejects(lstat(stdFlat), { code: 'ENOENT' })
+  assert.deepEqual(await stdStore.inspect(model), empty)
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('flat shared-root removal rejects tampered files, hardlinks and symlinks without deleting targets', async t => {
+  const { dir, runtimeDirectory, fetch } = await fixture(t)
+  const { model, payloads } = makeTinyModel()
+  const outside = join(dir, 'outside')
+  await mkdir(outside)
+  await writeFile(join(outside, 'config.json'), payloads.get('config.json'))
+
+  // Same-size tampered file (both before inspect and after inspect saw a valid snapshot).
+  const tamperedRoot = join(dir, 'tampered')
+  const tamperedFlat = join(tamperedRoot, 'models', model.id)
+  const tamperedStore = new ModelStore({ runtimeDirectory, dataRoot: tamperedRoot, retries: 0, models: [model] })
+  await writeFlat(tamperedFlat, payloads)
+  assert.equal((await tamperedStore.inspect(model)).removable, true)
+  const damaged = Buffer.alloc(payloads.get('config.json').length)
+  await writeFile(join(tamperedFlat, 'config.json'), damaged)
+  assert.deepEqual(await tamperedStore.inspect(model), empty)
+  await assert.rejects(tamperedStore.remove(model), { code: 'conflict' })
+  assert.deepEqual(await readFile(join(tamperedFlat, 'config.json')), damaged)
+  assert.deepEqual(await readFile(join(tamperedFlat, 'model.bin')), payloads.get('model.bin'))
+
+  // Hardlinked file in flatDir.
+  const linkedRoot = join(dir, 'hardlink')
+  const linkedFlat = join(linkedRoot, 'models', model.id)
+  const linkedStore = new ModelStore({ runtimeDirectory, dataRoot: linkedRoot, retries: 0, models: [model] })
+  await mkdir(linkedFlat, { recursive: true })
+  await link(join(outside, 'config.json'), join(linkedFlat, 'config.json'))
+  await writeFile(join(linkedFlat, 'model.bin'), payloads.get('model.bin'))
+  await assert.rejects(linkedStore.remove(model), { code: 'conflict' })
+  assert.deepEqual(await readFile(join(outside, 'config.json')), payloads.get('config.json'))
+  assert.deepEqual(await readFile(join(linkedFlat, 'model.bin')), payloads.get('model.bin'))
+
+  // Symlink file inside flatDir.
+  const symFileRoot = join(dir, 'sym-file')
+  const symFileFlat = join(symFileRoot, 'models', model.id)
+  const symFileStore = new ModelStore({ runtimeDirectory, dataRoot: symFileRoot, retries: 0, models: [model] })
+  await mkdir(symFileFlat, { recursive: true })
+  await writeFile(join(symFileFlat, 'model.bin'), payloads.get('model.bin'))
+  const symPath = join(symFileFlat, 'config.json')
+  if (process.platform === 'win32') await symlink(outside, symPath, 'junction')
+  else await symlink(join(outside, 'config.json'), symPath)
+  await assert.rejects(symFileStore.remove(model), { code: 'conflict' })
+  assert.ok((await lstat(symPath)).isSymbolicLink())
+  assert.deepEqual(await readFile(join(outside, 'config.json')), payloads.get('config.json'))
+
+  // Symlink ancestor (`models`) and symlink flatDir itself.
+  for (const [index, component] of ['models', `models/${model.id}`].entries()) {
+    const symRoot = join(dir, `sym-dir-${index}`)
+    const symStore = new ModelStore({ runtimeDirectory, dataRoot: symRoot, retries: 0, models: [model] })
+    const path = join(symRoot, component)
+    await mkdir(join(path, '..'), { recursive: true })
+    await symlink(outside, path, process.platform === 'win32' ? 'junction' : 'dir')
+    await assert.rejects(symStore.inspect(model), { code: 'unsafe' })
+    await assert.rejects(symStore.remove(model), { code: 'unsafe' })
+  }
+  assert.deepEqual(await readFile(join(outside, 'config.json')), payloads.get('config.json'))
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('runtime fallback snapshots remain read-only when dataRoot is separate or equal to runtimeDirectory', async t => {
+  const { dir, runtimeDirectory, fetch } = await fixture(t)
+  const { model, payloads } = makeTinyModel()
+  const runtimeFlat = join(runtimeDirectory, 'models', model.id)
+  await writeFlat(runtimeFlat, payloads)
+
+  for (const dataRoot of [join(dir, 'separate-shared'), runtimeDirectory]) {
+    const store = new ModelStore({ runtimeDirectory, dataRoot, retries: 0, models: [model] })
+    assert.deepEqual(await store.inspect(model), { complete: true, bytes: model.bytes, removable: false })
+    assert.equal(store.location(model), `runtimeDirectory/models/${model.id}`)
+    await assert.rejects(store.remove(model), /Cannot remove a legacy runtime snapshot through the shared store/)
+    for (const [name, data] of payloads) assert.deepEqual(await readFile(join(runtimeFlat, name)), data)
+  }
+  assert.equal(fetch.mock.callCount(), 0)
 })

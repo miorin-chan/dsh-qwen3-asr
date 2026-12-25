@@ -1,5 +1,6 @@
-import { realpathSync } from 'node:fs'
-import { lstat, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { constants, lstatSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs'
+import { lstat, open, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { createModelCache, defineModel, huggingFace } from '@miorin/local-model-cache'
@@ -134,13 +135,36 @@ function sameEntry(a, b) {
   return !!a && !!b && a.dev === b.dev && a.ino === b.ino
 }
 
+function sameStat(a, b) {
+  return sameEntry(a, b) && a.size === b.size
+    && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.nlink === b.nlink
+}
+
+function cacheError(code, message) {
+  return Object.assign(new Error(message), { code })
+}
+
+function assertRealDirectory(path) {
+  const parent = dirname(path)
+  if (parent !== path && !assertRealDirectory(parent)) return
+  const info = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+  if (info && !info.isDirectory()) throw cacheError('unsafe', 'Expected a real cache directory')
+  return info
+}
+
+function hasFlatEntries(model, flatDir) {
+  if (!assertRealDirectory(flatDir)) return false
+  return model.files.some(([name]) => Boolean(lstatSync(join(flatDir, name), { bigint: true, throwIfNoEntry: false })))
+}
+
 export class ModelStore {
   #cache
+  #models
   #directories = new Map()
   #readOnly = new Set()
   #fromRuntime = new Set()
 
-  constructor({ runtimeDirectory, modelDirectory, dataRoot, retries = 1 }) {
+  constructor({ runtimeDirectory, modelDirectory, dataRoot, retries = 1, models }) {
     // DSH passes dshHomePath(...) through the bundle. Direct callers can also
     // supply DSH_HOME, or retain a dedicated standalone runtime with null.
     if (dataRoot === undefined && process.env.DSH_HOME) {
@@ -153,6 +177,7 @@ export class ModelStore {
     this.runtime = normalizePrefix(runtimeDirectory)
     this.root = dataRoot == null ? undefined : normalizePrefix(dataRoot)
     this.override = modelDirectory == null ? undefined : normalizePrefix(modelDirectory)
+    this.#models = models == null ? KNOWN : new Set(models)
     this.#cache = createModelCache({
       root: this.root ?? this.runtime,
       namespace: 'models',
@@ -163,12 +188,23 @@ export class ModelStore {
   }
 
   #checkModel(model) {
-    if (!KNOWN.has(model)) throw new Error('Unknown Qwen3-ASR model')
+    if (!this.#models.has(model)) throw new Error('Unknown Qwen3-ASR model')
+  }
+
+  #runtimeFallbackDirectory(model) {
+    return model === LEGACY ? join(this.runtime, 'model') : join(this.runtime, 'models', model.id)
+  }
+
+  #flatSharedDirectory(model) {
+    if (!this.root) return undefined
+    const dir = join(this.root, 'models', model.id)
+    return dir !== this.#runtimeFallbackDirectory(model) ? dir : undefined
   }
 
   #readOnlyDirectories(model) {
-    const runtimeDir = model === LEGACY ? join(this.runtime, 'model') : join(this.runtime, 'models', model.id)
-    return this.root ? [join(this.root, 'models', model.id), runtimeDir] : [runtimeDir]
+    const runtimeDir = this.#runtimeFallbackDirectory(model)
+    const flatDir = this.#flatSharedDirectory(model)
+    return flatDir ? [flatDir, runtimeDir] : [runtimeDir]
   }
 
   async #checkOverrideConflict(model, directory) {
@@ -218,11 +254,13 @@ export class ModelStore {
   }
 
   #record(model, directory, readOnly) {
+    const isReadOnly = readOnly && directory !== this.#flatSharedDirectory(model)
     this.#directories.set(model, directory)
-    if (readOnly) this.#readOnly.add(model)
+    if (isReadOnly) this.#readOnly.add(model)
     else this.#readOnly.delete(model)
-    if (readOnly && directory.startsWith(this.runtime + sep)) this.#fromRuntime.add(model)
+    if (isReadOnly && directory.startsWith(this.runtime + sep)) this.#fromRuntime.add(model)
     else this.#fromRuntime.delete(model)
+    return isReadOnly
   }
 
   async inspect(model) {
@@ -230,11 +268,11 @@ export class ModelStore {
     if (this.external(model)) return this.#inspectExternal(model)
     const state = await this.#cache.inspect(model.spec, { readOnlyDirectories: this.#readOnlyDirectories(model) })
     await this.#checkOverrideConflict(model, state.directory)
-    this.#record(model, state.directory, state.readOnly)
+    const readOnly = this.#record(model, state.directory, state.readOnly)
     return {
       complete: state.state === 'ready',
       bytes: state.storedBytes,
-      removable: !state.readOnly && (state.state === 'ready' || state.state === 'partial') && state.storedBytes > 0,
+      removable: !readOnly && (state.state === 'ready' || state.state === 'partial') && state.storedBytes > 0,
     }
   }
 
@@ -266,10 +304,72 @@ export class ModelStore {
     this.#record(model, directory, readOnlyDirectories.includes(directory))
   }
 
+  async #removeFlatShared(model, flatDir, guard, confirmedBytes) {
+    const rootInfo = assertRealDirectory(flatDir)
+    if (!rootInfo) return
+    const verified = []
+    let totalBytes = 0
+    for (const [name, size] of model.files) {
+      const filePath = join(flatDir, name)
+      const before = lstatSync(filePath, { bigint: true, throwIfNoEntry: false })
+      if (!before || !before.isFile() || before.nlink !== 1n || before.size !== BigInt(size)) {
+        throw cacheError('conflict', 'Refusing to remove unexpected files')
+      }
+      const handle = await open(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+      try {
+        if (!sameStat(before, await handle.stat({ bigint: true }))) {
+          throw cacheError('changed', 'Cache entry changed during the operation')
+        }
+        const digest = createHash('sha256')
+        for await (const chunk of handle.createReadStream({ autoClose: false })) {
+          digest.update(chunk)
+        }
+        if (digest.digest('hex') !== model.sha256[name]) {
+          throw cacheError('conflict', 'Refusing to remove unexpected files')
+        }
+        const after = assertRealDirectory(flatDir) && lstatSync(filePath, { bigint: true, throwIfNoEntry: false })
+        if (!sameStat(before, after)) {
+          throw cacheError('changed', 'Cache entry changed during the operation')
+        }
+      } finally {
+        await handle.close()
+      }
+      verified.push({ filePath, before })
+      totalBytes += size
+    }
+    if (confirmedBytes !== undefined && totalBytes !== confirmedBytes) {
+      throw cacheError('changed', 'Cache entry changed during the operation')
+    }
+    guard?.()
+    if (!sameEntry(rootInfo, assertRealDirectory(flatDir))) {
+      throw cacheError('changed', 'Cache entry changed during the operation')
+    }
+    for (const { filePath, before } of verified) {
+      if (!sameStat(before, lstatSync(filePath, { bigint: true, throwIfNoEntry: false }))) {
+        throw cacheError('changed', 'Cache entry changed during the operation')
+      }
+    }
+    for (const { filePath } of verified) unlinkSync(filePath)
+    try { rmdirSync(flatDir) } catch (error) {
+      if (!['ENOTEMPTY', 'ENOENT'].includes(error?.code)) throw error
+    }
+  }
+
   async remove(model, guard = () => {}, confirmedBytes) {
     this.#checkModel(model)
     if (this.external(model)) throw new Error('Cannot remove a configured modelDirectory')
     if (this.#readOnly.has(model)) throw new Error('Cannot remove a legacy runtime snapshot through the shared store')
+    const flatDir = this.#flatSharedDirectory(model)
+    const runtimeDir = this.#runtimeFallbackDirectory(model)
+    const located = await this.#cache.inspect(model.spec, { readOnlyDirectories: this.#readOnlyDirectories(model) })
+    await this.#checkOverrideConflict(model, located.directory)
+    if (located.directory === runtimeDir) {
+      throw new Error('Cannot remove a legacy runtime snapshot through the shared store')
+    }
+    if (located.directory === flatDir || (located.state === 'missing' && flatDir && hasFlatEntries(model, flatDir))) {
+      await this.#removeFlatShared(model, flatDir, guard, confirmedBytes)
+      return
+    }
     const state = await this.#cache.inspect(model.spec)
     await this.#checkOverrideConflict(model, state.directory)
     if (state.state === 'missing') return
