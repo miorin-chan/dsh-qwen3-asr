@@ -20,20 +20,48 @@ const hints = {
   'qwen3-asr-formal-0.6b': 'formal',
 }
 const IDLE_PRESETS = [60000, 300000, 900000, 0]
+const MAX_HOTWORDS = 32
+const SOFT_HOTWORDS_WARN = 16
+const MAX_HOTWORD_LENGTH = 64
+const HOTWORD_SEP = /[,\uff0c\u3001;\uff1b\r\n]+/
+const HOTWORD_SEP_TEST = /[,\uff0c\u3001;\uff1b\r\n]/
 
-function normalizeHotwords(raw) {
-  if (typeof raw !== 'string' || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(raw)) return undefined
+function extractHotwordTerms(raw) {
+  if (typeof raw !== 'string' || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(raw)) {
+    return { ok: false, reason: 'invalid' }
+  }
   const seen = new Set()
-  const out = []
-  for (const part of raw.split(/[,\uff0c\u3001;\uff1b\r\n]+/)) {
+  const terms = []
+  for (const part of raw.split(HOTWORD_SEP)) {
     const term = part.trim().replace(/[ \t]+/g, ' ')
     const key = term.toLowerCase()
     if (!term || seen.has(key)) continue
-    if (term.length > 64) return undefined
+    if (term.length > MAX_HOTWORD_LENGTH) return { ok: false, reason: 'invalid' }
     seen.add(key)
-    out.push(term)
+    terms.push(term)
   }
-  return out.length <= 32 ? out.join(', ') : undefined
+  return { ok: true, terms }
+}
+
+function parseHotwordTerms(raw) {
+  const parsed = extractHotwordTerms(raw)
+  if (!parsed.ok) return parsed
+  return parsed.terms.length > MAX_HOTWORDS ? { ok: false, reason: 'limit' } : parsed
+}
+
+function mergeHotwordTerms(existingTerms, rawAddition) {
+  const parsed = extractHotwordTerms(rawAddition)
+  if (!parsed.ok) return parsed
+  const merged = [...existingTerms]
+  const seen = new Set(existingTerms.map(term => term.toLowerCase()))
+  for (const term of parsed.terms) {
+    const key = term.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    merged.push(term)
+  }
+  if (merged.length > MAX_HOTWORDS) return { ok: false, reason: 'limit' }
+  return { ok: true, terms: merged, added: merged.length - existingTerms.length }
 }
 
 function formatTitle(name) {
@@ -51,12 +79,29 @@ const styles = `
 .q3-models .q3-status{margin:4px 0;overflow-wrap:anywhere}
 .q3-models .q3-tool{width:28px;padding:0}
 .q3-models .q3-path{overflow-wrap:anywhere;user-select:text}
-.q3-models .q3-hotwords-input{width:16rem;max-width:100%;min-width:0;box-sizing:border-box}
-@media (pointer:coarse){.q3-models .q3-hotwords-input input{font-size:16px}}
+.q3-models .q3-hotwords-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.q3-models .q3-hotwords-input{width:11.5rem;max-width:100%;min-width:0;box-sizing:border-box}
+.q3-models .q3-hotwords-preview{margin-top:4px;overflow-wrap:anywhere}
 .q3-models progress{display:block;max-width:100%;width:240px;height:6px;margin-top:4px;accent-color:var(--dsw-alias-brand-primary)}
 .q3-remove-modal[role=dialog]{max-height:100%}
 .q3-remove-modal .q3-remove-content{min-height:0;overflow:auto;overflow-wrap:anywhere}
 .q3-remove-modal .q3-confirm{--dsw-alias-button-primary-fill:var(--dsw-alias-state-error-primary);--dsw-alias-button-primary-hover:color-mix(in srgb,var(--dsw-alias-state-error-primary) 90%,var(--dsw-alias-label-primary))}
+.q3-hotwords-modal[role=dialog]{width:min(480px,100%);max-height:100%}
+.q3-hotwords-modal .q3-hotwords-content{display:grid;gap:10px;min-height:0;overflow:auto;overflow-wrap:anywhere}
+.q3-hotwords-modal .q3-hotwords-bar{display:flex;align-items:center;gap:8px}
+.q3-hotwords-modal .q3-hotwords-modal-input{flex:1 1 auto;min-width:0}
+.q3-hotwords-modal .q3-hotwords-note{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+.q3-hotwords-modal .q3-hotwords-warn{color:var(--dsw-alias-state-warning-primary,var(--dsw-alias-label-secondary))}
+.q3-hotwords-modal .q3-hotwords-alert{color:var(--dsw-alias-state-error-primary)}
+.q3-hotwords-modal .q3-hotwords-empty{margin:4px 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
+.q3-hotwords-modal .q3-hotwords-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-height:min(38dvh,280px);overflow:auto;padding:2px 0}
+.q3-hotwords-modal .q3-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;min-height:28px;max-width:100%;padding:2px 4px 2px 10px;border-radius:var(--dsw-radius-sm,8px);box-shadow:inset 0 0 0 var(--dsh-hairline-width,0.5px) var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary);font-size:12.5px;line-height:18px}
+.q3-hotwords-modal .q3-chip[data-match]{box-shadow:inset 0 0 0 1px var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent)}
+.q3-hotwords-modal .q3-chip-text{min-width:0;overflow-wrap:anywhere}
+.q3-hotwords-modal .q3-chip-remove{width:20px;min-width:20px;height:20px;min-height:20px;padding:0;border-radius:4px;color:var(--dsw-alias-label-secondary)}
+.q3-hotwords-modal .q3-clear-all{color:var(--dsw-alias-state-error-primary);--dsh-button-outline-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 30%,transparent)}
+@media (hover:hover){.q3-hotwords-modal .q3-clear-all:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent)}}
+@media (pointer:coarse){.q3-models .q3-hotwords-input input,.q3-hotwords-modal .q3-hotwords-modal-input input{font-size:16px}}
 `
 
 function size(n) {
@@ -67,14 +112,16 @@ function size(n) {
 
 function panel(ui) {
   const { createElement: h, useState, useEffect, useRef } = React
-  const { Button, Input, Modal, SegmentedControl, StateDot, Tag, Tooltip, IconRefreshOutlineRegular, IconDownloadOutlineRegular, IconTrashOutlineRegular } = ui
+  const { Button, Input, Modal, SegmentedControl, StateDot, Tag, Tooltip, IconRefreshOutlineRegular, IconDownloadOutlineRegular, IconTrashOutlineRegular, IconPlusOutlineRegular, IconCloseOutlineRegular } = ui
   function Models({ t }) {
     const [list, setList] = useState()
     const [failed, setFailed] = useState()
     const [readFailures, setReadFailures] = useState(0)
     const [pending, setPending] = useState()
     const [confirm, setConfirm] = useState()
-    const [hotwordsDraft, setHotwordsDraft] = useState()
+    const [quickAdd, setQuickAdd] = useState('')
+    const [hotwordsOpen, setHotwordsOpen] = useState(false)
+    const [modalInput, setModalInput] = useState('')
     const [savingHotwords, setSavingHotwords] = useState(false)
     const [savingIdle, setSavingIdle] = useState(false)
     const current = useRef()
@@ -180,12 +227,12 @@ function panel(ui) {
         }
       }
     }
-    const saveHotwords = value => saveProfile(
+    const saveHotwords = (value, onSuccess) => saveProfile(
       { action: 'hotwords', hotwords: value },
       hotwordsController,
       setSavingHotwords,
       (prev, data) => ({ ...prev, hotwords: data.hotwords }),
-      () => setHotwordsDraft(undefined),
+      onSuccess,
     )
     const saveIdleTimeout = ms => {
       if (!Number.isInteger(ms) || ms < 0) return
@@ -292,66 +339,162 @@ function panel(ui) {
     const rank = item => hints[item.id] === 'recommended' ? 2 : hints[item.id] === 'fastLight' ? 1 : 0
     const rows = list?.models.slice().sort((a, b) => rank(b) - rank(a))
     const storedSize = list?.storedBytes ?? list?.models.reduce((sum, model) => sum + model.installed, 0)
-    const savedHotwords = list?.hotwords ?? ''
-    const hotwordsText = hotwordsDraft ?? savedHotwords
-    const normalizedHotwords = normalizeHotwords(hotwordsText)
-    const hotwordsValid = normalizedHotwords !== undefined
-    const commitHotwords = () => {
-      if (hotwordsDraft === undefined || !hotwordsValid) return
-      if (normalizedHotwords === savedHotwords) setHotwordsDraft(undefined)
-      else void saveHotwords(normalizedHotwords)
+    const savedTerms = parseHotwordTerms(list?.hotwords ?? '').terms ?? []
+    const quickCheck = mergeHotwordTerms(savedTerms, quickAdd)
+    const commitQuickAdd = () => {
+      if (savingHotwords || !quickAdd.trim() || !quickCheck.ok) return
+      if (quickCheck.added === 0) setQuickAdd('')
+      else void saveHotwords(quickCheck.terms.join(', '), () => setQuickAdd(''))
     }
-    const resetHotwords = () => {
-      if (!savedHotwords) setHotwordsDraft(undefined)
-      else {
-        setHotwordsDraft('')
-        void saveHotwords('')
+    const openHotwordsModal = () => {
+      if (quickAdd.trim() && !modalInput) {
+        setModalInput(quickAdd)
+        setQuickAdd('')
       }
+      setHotwordsOpen(true)
     }
     const hotwordsRow = list && !unsupported && h(KnobRow, {
       key: 'hotwords',
       wrap: 'wide',
       align: 'start',
       title: t('hotwords'),
-      titleFor: 'q3-hotwords',
+      titleFor: 'q3-hotwords-add',
+      indicator: savedTerms.length > 0
+        ? h(Tag, { tone: savedTerms.length > SOFT_HOTWORDS_WARN ? 'warning' : 'info' }, `${savedTerms.length} / ${MAX_HOTWORDS}`)
+        : undefined,
       description: t('hotwordsHint'),
       descriptionId: 'q3-hotwords-hint',
-      feedback: !hotwordsValid ? { id: 'q3-hotwords-error', tone: 'alert', text: t('hotwordsInvalid') } : undefined,
-      control: h('div', { className: KNOBS_INPUT_GROUP_CLASS },
+      extraCopy: savedTerms.length > 0
+        ? h('div', { className: `q3-hotwords-preview ${KNOBS_PREVIEW_CLASS}` },
+            savedTerms.length <= 6
+              ? savedTerms.join(' · ')
+              : t('hotwordsMore', { items: savedTerms.slice(0, 5).join(' · '), count: savedTerms.length }))
+        : undefined,
+      feedback: !quickCheck.ok
+        ? { id: 'q3-hotwords-error', tone: 'alert', text: t(quickCheck.reason === 'limit' ? 'hotwordsLimit' : 'hotwordsInvalid') }
+        : undefined,
+      control: h('div', { className: 'q3-hotwords-controls' },
+        h('div', { className: KNOBS_INPUT_GROUP_CLASS },
+          h(Input, {
+            type: 'text',
+            id: 'q3-hotwords-add',
+            className: 'q3-hotwords-input',
+            value: quickAdd,
+            placeholder: t('hotwordsAddPlaceholder'),
+            spellCheck: false,
+            autoComplete: 'off',
+            autoCapitalize: 'off',
+            disabled: savingHotwords,
+            'aria-describedby': quickCheck.ok ? 'q3-hotwords-hint' : 'q3-hotwords-hint q3-hotwords-error',
+            'aria-invalid': !quickCheck.ok || undefined,
+            onChange: e => setQuickAdd(e.currentTarget.value),
+            onKeyDown: e => {
+              if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
+                e.preventDefault()
+                commitQuickAdd()
+              }
+            },
+          }),
+          h(Button, {
+            variant: 'outline',
+            size: 'sm',
+            className: KNOBS_RESET_BUTTON_CLASS,
+            icon: IconPlusOutlineRegular ? h(IconPlusOutlineRegular, { size: 14, 'aria-hidden': true }) : undefined,
+            title: t('hotwordsAdd'),
+            'aria-label': t('hotwordsAdd'),
+            disabled: savingHotwords || !quickAdd.trim() || !quickCheck.ok,
+            onClick: commitQuickAdd,
+          }, IconPlusOutlineRegular ? undefined : '+'),
+        ),
+        h(Button, { variant: 'outline', size: 'sm', onClick: openHotwordsModal }, t('hotwordsAll')),
+      ),
+    })
+    const modalCheck = mergeHotwordTerms(savedTerms, modalInput)
+    const commitModalAdd = () => {
+      if (savingHotwords || !modalInput.trim() || !modalCheck.ok) return
+      if (modalCheck.added === 0) setModalInput('')
+      else void saveHotwords(modalCheck.terms.join(', '), () => setModalInput(''))
+    }
+    const removeTerm = target => {
+      const next = savedTerms.filter(item => item !== target)
+      void saveHotwords(next.join(', '))
+    }
+    const needle = modalInput.trim() && !HOTWORD_SEP_TEST.test(modalInput) ? modalInput.trim().toLowerCase() : ''
+    const hotwordsModal = hotwordsOpen && list && !unsupported && h(Modal, {
+      open: true,
+      title: t('hotwordsModalTitle'),
+      closeLabel: t('done'),
+      onClose: () => setHotwordsOpen(false),
+      className: 'q3-hotwords-modal',
+      contentClassName: 'q3-hotwords-content',
+      footer: h(React.Fragment, null,
+        h(Button, {
+          variant: 'outline',
+          className: 'q3-clear-all',
+          disabled: savingHotwords || savedTerms.length === 0,
+          onClick: () => void saveHotwords('', () => setModalInput('')),
+        }, t('hotwordsClearAll')),
+        h(Button, { variant: 'outline', onClick: () => setHotwordsOpen(false) }, t('done'))),
+    },
+      h('div', { className: 'q3-hotwords-bar' },
         h(Input, {
           type: 'text',
-          id: 'q3-hotwords',
-          className: 'q3-hotwords-input',
-          value: hotwordsText,
-          placeholder: 'TypeScript, GitHub, DeepSeek, MLX',
+          id: 'q3-hotwords-modal-input',
+          'data-modal-autofocus': true,
+          className: 'q3-hotwords-modal-input',
+          value: modalInput,
+          placeholder: t('hotwordsModalPlaceholder'),
           spellCheck: false,
           autoComplete: 'off',
           autoCapitalize: 'off',
           disabled: savingHotwords,
-          'aria-describedby': hotwordsValid ? 'q3-hotwords-hint' : 'q3-hotwords-hint q3-hotwords-error',
-          'aria-invalid': !hotwordsValid || undefined,
-          onChange: event => setHotwordsDraft(event.currentTarget.value),
-          onBlur: commitHotwords,
-          onKeyDown: event => {
-            if (event.key === 'Enter' && !event.nativeEvent?.isComposing) {
-              event.preventDefault()
-              commitHotwords()
+          'aria-describedby': 'q3-hotwords-modal-note',
+          'aria-invalid': !modalCheck.ok || undefined,
+          onChange: e => setModalInput(e.currentTarget.value),
+          onKeyDown: e => {
+            if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
+              e.preventDefault()
+              commitModalAdd()
             }
           },
         }),
         h(Button, {
-          variant: 'outline',
+          variant: 'primary',
           size: 'sm',
-          className: KNOBS_RESET_BUTTON_CLASS,
-          icon: IconRefreshOutlineRegular ? h(IconRefreshOutlineRegular, { size: 13, 'aria-hidden': true }) : undefined,
-          title: t('hotwordsReset'),
-          'aria-label': t('hotwordsReset'),
-          disabled: savingHotwords || (!hotwordsText && !savedHotwords),
-          onMouseDown: event => event.preventDefault(),
-          onClick: resetHotwords,
-        }),
+          disabled: savingHotwords || !modalInput.trim() || !modalCheck.ok,
+          onClick: commitModalAdd,
+        }, t('hotwordsAdd')),
       ),
-    })
+      !modalCheck.ok
+        ? h('p', { id: 'q3-hotwords-modal-note', role: 'alert', className: 'q3-hotwords-note q3-hotwords-alert' },
+            t(modalCheck.reason === 'limit' ? 'hotwordsLimit' : 'hotwordsInvalid'))
+        : savedTerms.length > SOFT_HOTWORDS_WARN
+          ? h('p', { id: 'q3-hotwords-modal-note', role: 'status', className: 'q3-hotwords-note q3-hotwords-warn' },
+              t('hotwordsDilution', { count: savedTerms.length }))
+          : h('p', { id: 'q3-hotwords-modal-note', role: 'status', className: 'q3-hotwords-note' },
+              t('hotwordsCapacity', { count: savedTerms.length })),
+      savedTerms.length === 0
+        ? h('p', { className: 'q3-hotwords-empty' }, t('hotwordsEmpty'))
+        : h('div', { className: 'q3-hotwords-chips', role: 'list' },
+            savedTerms.map(term => h('span', {
+              key: term.toLowerCase(),
+              role: 'listitem',
+              className: 'q3-chip',
+              ...(needle && term.toLowerCase().includes(needle) ? { 'data-match': '' } : {}),
+            },
+              h('span', { className: 'q3-chip-text' }, term),
+              h(Button, {
+                variant: 'ghost',
+                size: 'sm',
+                className: 'q3-chip-remove',
+                title: `${t('remove')} ${term}`,
+                'aria-label': `${t('remove')} ${term}`,
+                disabled: savingHotwords,
+                icon: IconCloseOutlineRegular ? h(IconCloseOutlineRegular, { size: 12, 'aria-hidden': true }) : undefined,
+                onClick: () => removeTerm(term),
+              }, IconCloseOutlineRegular ? undefined : '×'),
+            ))),
+    )
     const idleTimeoutMs = typeof list?.idleTimeoutMs === 'number' ? list.idleTimeoutMs : 300000
     const idleOptions = [
       ...(!IDLE_PRESETS.includes(idleTimeoutMs)
@@ -406,6 +549,7 @@ function panel(ui) {
         summaryLine(t('switchFirst')),
       hotwordsRow,
       idleRow,
+      hotwordsModal,
       confirm && h(Modal, {
         open: true, tone: 'warning', title: t('confirm'), closeLabel: t('cancel'), onClose: close,
         className: 'q3-remove-modal', contentClassName: 'q3-remove-content',

@@ -47,7 +47,7 @@ test('the only slot is the model panel, including when shell controls are missin
   const files = await Promise.all(['index.d.ts', 'icons/index.d.ts'].map(file => readFile(new URL(file, types), 'utf8')))
   const declared = new Set(files.flatMap(text => Array.from(text.matchAll(/export (?:declare const |\{ )(\w+)/g), hit => hit[1])))
   const controls = Object.fromEntries([...declared].map(name => [name, name]))
-  for (const name of ['Button', 'Input', 'Modal', 'SegmentedControl', 'StateDot', 'Tag', 'IconDownloadOutlineRegular', 'IconRefreshOutlineRegular']) {
+  for (const name of ['Button', 'Input', 'Modal', 'SegmentedControl', 'StateDot', 'Tag', 'IconDownloadOutlineRegular', 'IconRefreshOutlineRegular', 'IconCloseOutlineRegular', 'IconPlusOutlineRegular']) {
     assert.ok(controls[name], name)
   }
   for (const available of [controls, { ...controls, Modal: undefined }, { ...controls, Input: undefined }, undefined]) {
@@ -107,7 +107,7 @@ test('all manager locales translate the same actions, status messages and named 
     for (const status of ['unchecked', 'checking', 'required', 'invalidPython', 'missingNative', 'installing', 'ready']) {
       assert.ok(entries[`runtime_${status}`], `${locale}: ${status}`)
     }
-    for (const key of ['engine', 'ggufMetalTip', 'ggufVulkanTip', 'ggufCpuTip', 'activeOther', 'fastLight', 'large', 'largeLight', 'hotwords', 'hotwordsHint', 'hotwordsReset', 'hotwordsInvalid', 'idleUnload', 'idleUnloadHint', 'idle1m', 'idle5m', 'idle15m', 'idleOff']) {
+    for (const key of ['engine', 'ggufMetalTip', 'ggufVulkanTip', 'ggufCpuTip', 'activeOther', 'fastLight', 'large', 'largeLight', 'hotwords', 'hotwordsHint', 'hotwordsInvalid', 'hotwordsLimit', 'hotwordsAddPlaceholder', 'hotwordsAdd', 'hotwordsAll', 'hotwordsMore', 'hotwordsModalTitle', 'hotwordsModalPlaceholder', 'hotwordsCapacity', 'hotwordsDilution', 'hotwordsEmpty', 'hotwordsClearAll', 'done', 'idleUnload', 'idleUnloadHint', 'idle1m', 'idle5m', 'idle15m', 'idleOff']) {
       assert.ok(entries[key], `${locale}: ${key}`)
     }
     assert.doesNotMatch(entries.hotwordsHint, /5/)

@@ -83,12 +83,17 @@ Linux needs glibc 2.27+. The optional Python backends also need Windows `tar.exe
   Switching models or engines waits for the current transcription and saves the new choice only
   after a successful warmup.
   Returning to the plugin page or passing the idle timeout refreshes status once without continuous polling.
-- **Recognition hotwords** under the model list accepts up to 32 comma-separated terms (up to 64 characters each),
+- **Recognition hotwords** under the model list accepts up to 32 terms (up to 64 characters each),
   deduplicated case-insensitively while preserving first-seen casing and order.
+  The main row shows a count badge, a compact read-only preview, a quick-add input (**Add proper noun** / **Add**),
+  and an **All hotwords** button that opens a management modal where you can batch-paste terms (comma, semicolon
+  or newline separated), filter and highlight matches, remove individual terms as chips, or click **Clear all**.
+  Above 16 terms, the count badge switches to warning tone and the modal shows a soft reminder
+  that too many terms can dilute per-term bias.
   Hotwords are saved in the current profile and applied on the next recording without restarting a warm worker,
   and saving hotwords or idle unload does not lock model switching buttons.
-  Prefer English proper nouns (for example `TypeScript, GitHub, DeepSeek, MLX`);
-  common Chinese homophones can bias unrelated sentences.
+  Prefer rare English proper nouns (for example `TypeScript, GitHub, DeepSeek, MLX`),
+  and leave common homophones or large word lists to text proofreading.
 
 ## Local files and disabling Qwen
 
