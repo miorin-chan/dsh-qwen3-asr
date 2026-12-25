@@ -19,10 +19,18 @@ Host 调用方将整段 WAV 交给 `ctx.speechToText.resolve({ audio })`，
 音频只交给所选引擎，出错或取消时不转发到其他服务。
 
 模型选择存在当前配置档的 `qwen3_asr` 版本 1，表 `choices` 中键 `voice` 的 `model` 字段（切换引擎时记录 `backend`，
-保存热词时记录 `hotwords` 并覆盖默认 `config.hotwords`）。
+保存热词时记录 `hotwords` 并覆盖默认 `config.hotwords`，
+保存空闲卸载时记录 `idleTimeoutMs` 并覆盖默认 `config.idleTimeoutMs`）。
 切换只更新自有字段，保留已有记录的其他内容。
-热词按次传入工作进程，修改后在下一次转写生效，不重启已预热的推理进程。
-空闲达到 `idleTimeoutMs`（默认 `300000` ms，`0` 关闭自动卸载）后停止当前工作进程并回到 `standby` 状态。
+热词按大小写不敏感去重并保留首次输入的大小写与顺序，按次传入工作进程，修改后在下一次转写生效，不重启已预热的推理进程。
+空闲时长可通过 `POST /api/qwen3-asr/models` 或工具传 `{ action: 'idle', idleTimeoutMs }`
+更新（`0`–`2147483647` 整数 ms，`0` 关闭自动卸载），保存后立即重排或取消当前 `ready` 进程的空闲定时器；
+达到时长后停止当前工作进程并回到 `standby` 状态。
+对已选 `standby` 模型调用 `ctx.speechToText.prepare` 时走轻量 `standby -> waking -> ready` 预热路径，
+不经 `checking`，保持在可录音状态内。
+管理面板将热词和空闲卸载的配置文件写入与目录 `pending` / `busy` 解耦，
+在页面 `visibilitychange` 回到可见及空闲卸载到期后各刷新一次状态，不持续轮询。
 默认引擎为 `transcribe.cpp`（`gguf`，通过独立 Node 子进程 `worker-gguf.js` 与 `wav.js` 加载单文件 GGUF 权重），
-并可在受支持主机上切换为 `mlx` 或 `onnx`。
+按 `maxNewTokens` 将 `nCtx` 限定在 `4096`–`16384` 之间并在音频超过 60 秒时于静音谷切分后合并文本；
+并可在受支持主机上切换为 `mlx`（可选用于效果对照或长录音）或 `onnx`。
 文件清单来自磁盘。

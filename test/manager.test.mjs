@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { apple, gguf, mount } from '../fixtures/host.mjs'
 import { GGUF_MODELS, MLX_MODELS } from '../models.js'
+import { parseHotwords } from '../manager.js'
 import { Worker } from '../worker.js'
 
 const [legacy, other, small, tiny, formal] = MLX_MODELS
@@ -492,4 +493,173 @@ test('recognition hotwords validate, persist, override config and apply without 
   const reloadedCleared = await mount({ runtimeDirectory: root, hotwords: 'InitialTerm, DSH' }, records, apple)
   t.after(reloadedCleared.dispose)
   assert.equal((await reloadedCleared.request()).hotwords, '')
+
+  assert.deepEqual(parseHotwords('TypeScript, GitHub, typescript, GITHUB'), ['TypeScript', 'GitHub'])
+  const deduped = await reloadedCleared.request({ action: 'hotwords', hotwords: 'TypeScript, GitHub, typescript, GITHUB' })
+  assert.equal(deduped.hotwords, 'TypeScript, GitHub')
+  assert.equal(records.get('voice').hotwords, 'TypeScript, GitHub')
+})
+
+test('idleTimeoutMs updates dynamically via HTTP and tool, persists over config, and ignores background downloads', async t => {
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+  const root = await mkdtemp(join(tmpdir(), 'qwen-idle-action-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const records = new Map()
+  const host = await mount({ runtimeDirectory: root, idleTimeoutMs: 300_000 }, records, apple)
+  t.after(host.dispose)
+  const { voice, request, tool, ctx } = host
+  const { runtime } = voice
+  await Promise.all(voice.models.map(item => item.inspect()))
+
+  assert.equal((await request()).idleTimeoutMs, 300_000)
+  assert.equal(records.size, 0)
+  assert.ok(tool.parameters.properties.action.enum.includes('idle'))
+  assert.equal(tool.parameters.properties.idleTimeoutMs.type, 'integer')
+  await assert.rejects(tool.execute({ action: 'idle', idleTimeoutMs: 60_000 }, { signal: t.signal }), /plugin page/)
+  ctx.sandboxPolicy.resolve = () => ({ mode: 'danger-full-access' })
+
+  for (const body of [
+    { action: 'idle' },
+    { action: 'idle', idleTimeoutMs: -1 },
+    { action: 'idle', idleTimeoutMs: 1.5 },
+    { action: 'idle', idleTimeoutMs: '60000' },
+    { action: 'idle', idleTimeoutMs: 2_147_483_648 },
+  ]) {
+    assert.equal((await request(body, 400)).error, 'invalid')
+  }
+  assert.equal((await request()).idleTimeoutMs, 300_000)
+  assert.equal(records.size, 0)
+
+  const viaTool = JSON.parse(await tool.execute({ action: 'idle', idleTimeoutMs: 60_000 }, { signal: t.signal }))
+  assert.equal(viaTool.idleTimeoutMs, 60_000)
+  assert.deepEqual(records.get('voice'), { model: small.id, idleTimeoutMs: 60_000 })
+
+  // Dynamic re-arming and disabling on an already-ready worker.
+  const active = voice.active
+  active.preparation.set({ phase: 'standby' })
+  t.mock.method(active.worker, 'ensureStarted', async () => {})
+  const stop = t.mock.method(active.worker, 'stop', async () => {})
+  t.mock.method(active.worker, 'transcribe', async () => ({ text: '在线' }))
+  assert.equal((await voice.transcribe(defaults, t.signal)).text, '在线')
+  assert.equal(active.preparation.snapshot().phase, 'ready')
+
+  assert.equal((await request({ action: 'idle', idleTimeoutMs: 35 })).idleTimeoutMs, 35)
+  assert.ok(voice.coordinator.idleTimer !== undefined)
+  assert.equal((await request({ action: 'idle', idleTimeoutMs: 0 })).idleTimeoutMs, 0)
+  assert.equal(voice.coordinator.idleTimer, undefined)
+  await wait(60)
+  assert.equal(stop.mock.callCount(), 0)
+  assert.equal(active.preparation.snapshot().phase, 'ready')
+
+  // Background download does not block idle updates, and shortening unloads the resident worker.
+  const dlStarted = Promise.withResolvers()
+  t.mock.method(runtime.store, 'inspect', async () => ({ complete: false, bytes: 0, removable: false }))
+  t.mock.method(runtime, 'check', async () => true)
+  t.mock.method(runtime.store, 'download', async (_m, signal) => {
+    dlStarted.resolve()
+    await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+    signal.throwIfAborted()
+  })
+  await request({ action: 'prepare', id: legacy.id })
+  await dlStarted.promise
+  assert.equal(voice.busy, true)
+  assert.equal((await request({ action: 'idle', idleTimeoutMs: 35 })).idleTimeoutMs, 35)
+  await wait(65)
+  assert.equal(stop.mock.callCount(), 1)
+  assert.equal(voice.runtime.current, undefined)
+  assert.equal(active.preparation.snapshot().phase, 'standby')
+  await request({ action: 'cancel', id: legacy.id })
+
+  const reloaded = await mount({ runtimeDirectory: root, idleTimeoutMs: 300_000 }, records, apple)
+  t.after(reloaded.dispose)
+  assert.equal((await reloaded.request()).idleTimeoutMs, 35)
+})
+
+test('unexpected worker onExit immediately clears coordinator.current and idleTimer', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'qwen-onexit-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const host = await mount({ runtimeDirectory: root, idleTimeoutMs: 60_000 }, undefined, apple)
+  t.after(host.dispose)
+  const { voice } = host
+  await Promise.all(voice.models.map(item => item.inspect()))
+  const active = voice.active
+  active.preparation.set({ phase: 'standby' })
+  t.mock.method(active.worker, 'ensureStarted', async () => {})
+  t.mock.method(active.worker, 'transcribe', async () => ({ text: 'ok' }))
+  await voice.transcribe(defaults, t.signal)
+  assert.equal(voice.runtime.current, active)
+  assert.ok(voice.coordinator.idleTimer !== undefined)
+  voice.runtime.status = 'ready'
+
+  active.worker.onExit(new Error('SIGSEGV'))
+  assert.equal(voice.runtime.current, undefined)
+  assert.equal(voice.coordinator.idleTimer, undefined)
+  assert.equal(voice.runtime.status, 'unchecked')
+  assert.deepEqual(active.preparation.snapshot(), { phase: 'failed', message: 'SIGSEGV' })
+
+  // Even when phase is already standby, onExit clears a stale current pointer and timer.
+  voice.coordinator.current = active
+  active.preparation.set({ phase: 'standby' })
+  const stale = setTimeout(() => {}, 60_000)
+  stale.unref?.()
+  voice.coordinator.idleTimer = stale
+  active.worker.onExit(undefined)
+  assert.equal(voice.runtime.current, undefined)
+  assert.equal(voice.coordinator.idleTimer, undefined)
+  assert.equal(active.preparation.snapshot().phase, 'standby')
+})
+
+test('preparing a standby active model wakes in place without checking or busy, and joins transcribe', async t => {
+  const { voice, runtime, available, installed } = await fixture(t)
+  available(small)
+  const active = voice.active
+  const events = []
+  t.after(voice.preparation.subscribe(() => {
+    events.push({ phase: voice.preparation.snapshot().phase, busy: voice.busy })
+  }))
+
+  const warmed = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  active.worker.ensureStarted.mock.mockImplementation(async () => {
+    started.resolve()
+    await warmed.promise
+  })
+  t.mock.method(active.worker, 'transcribe', async () => ({ text: '唤醒成功' }))
+
+  voice.preparation.prepare()
+  // Duplicate prepare during waking is a single-flight no-op.
+  voice.preparation.prepare()
+  await started.promise
+  assert.equal(active.preparation.snapshot().phase, 'waking')
+  assert.equal(voice.busy, false)
+
+  const transcript = voice.transcribe(defaults, t.signal)
+  await turn()
+  warmed.resolve()
+  assert.equal((await transcript).text, '唤醒成功')
+  assert.equal(active.worker.ensureStarted.mock.callCount(), 1)
+  assert.deepEqual(events, [
+    { phase: 'waking', busy: false },
+    { phase: 'ready', busy: false },
+  ])
+
+  // Aborting a wake restores standby instead of cancelled.
+  active.preparation.set({ phase: 'standby' })
+  const slowWake = Promise.withResolvers()
+  active.worker.ensureStarted.mock.mockImplementation(async () => { await slowWake.promise })
+  t.mock.method(active.worker, 'stop', async () => { slowWake.resolve() })
+  voice.preparation.prepare()
+  await turn()
+  await voice.preparation.cancel()
+  assert.equal(active.preparation.snapshot().phase, 'standby')
+
+  // Missing files while in standby seamlessly fall through to download and ready.
+  installed.delete(small)
+  active.worker.ensureStarted.mock.mockImplementation(async () => {})
+  const download = t.mock.method(runtime.store, 'download', async model => { installed.add(model) })
+  voice.preparation.prepare()
+  await active.inspect()
+  assert.equal(download.mock.callCount(), 1)
+  assert.equal(active.preparation.snapshot().phase, 'ready')
+  assert.equal(voice.busy, false)
 })

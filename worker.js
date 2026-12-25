@@ -68,6 +68,7 @@ export class Worker {
           // The store resolves shared versus legacy files during the asynchronous probe.
           QWEN3_MODEL_PATH: join(this.modelDirectory(), this.modelFile),
           QWEN3_CPU_ONLY: this.cpuOnly || this.forceCpu ? '1' : '0',
+          QWEN3_MAX_NEW_TOKENS: String(this.maxNewTokens),
         }
       : {
           ...process.env,

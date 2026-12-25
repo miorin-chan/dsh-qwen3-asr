@@ -107,9 +107,10 @@ test('all manager locales translate the same actions, status messages and named 
     for (const status of ['unchecked', 'checking', 'required', 'invalidPython', 'missingNative', 'installing', 'ready']) {
       assert.ok(entries[`runtime_${status}`], `${locale}: ${status}`)
     }
-    for (const key of ['engine', 'ggufMetalTip', 'ggufVulkanTip', 'ggufCpuTip', 'activeOther', 'fastLight', 'hotwords', 'hotwordsHint', 'hotwordsReset', 'hotwordsInvalid']) {
+    for (const key of ['engine', 'ggufMetalTip', 'ggufVulkanTip', 'ggufCpuTip', 'activeOther', 'fastLight', 'large', 'largeLight', 'hotwords', 'hotwordsHint', 'hotwordsReset', 'hotwordsInvalid', 'idleUnload', 'idleUnloadHint', 'idle1m', 'idle5m', 'idle15m', 'idleOff']) {
       assert.ok(entries[key], `${locale}: ${key}`)
     }
+    assert.doesNotMatch(entries.hotwordsHint, /5/)
     assert.match(entries.ggufMetalTip, /Metal/)
     assert.match(entries.ggufVulkanTip, /Vulkan/)
     assert.match(entries.ggufCpuTip, /GGUF/)

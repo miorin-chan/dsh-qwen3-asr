@@ -10,17 +10,25 @@ export function parseHotwords(raw) {
   const list = []
   for (const part of raw.split(HOTWORD_SEPARATORS)) {
     const term = part.trim().replace(/[ \t]+/g, ' ')
-    if (!term || seen.has(term)) continue
+    const key = term.toLowerCase()
+    if (!term || seen.has(key)) continue
     if (term.length > MAX_HOTWORD_LENGTH) {
       throw new Error(`Each hotword must be at most ${MAX_HOTWORD_LENGTH} characters.`)
     }
-    seen.add(term)
+    seen.add(key)
     list.push(term)
   }
   if (list.length > MAX_HOTWORDS) {
     throw new Error(`Enter at most ${MAX_HOTWORDS} hotwords.`)
   }
   return Object.freeze(list)
+}
+
+export function parseIdleTimeoutMs(value) {
+  if (!Number.isInteger(value) || value < 0 || value > 2_147_483_647) {
+    throw new Error('Qwen3-ASR idleTimeoutMs must be an integer between 0 and 2147483647')
+  }
+  return value
 }
 
 const BACKENDS = ['gguf', 'mlx', 'onnx']
@@ -31,6 +39,7 @@ const valueSchema = {
       throw new Error('Invalid voice backend preference')
     }
     if (value.hotwords !== undefined) parseHotwords(value.hotwords)
+    if (value.idleTimeoutMs !== undefined) parseIdleTimeoutMs(value.idleTimeoutMs)
     return value
   },
   safeParse(value) {
@@ -79,6 +88,7 @@ export function createManager(speech, voice) {
       using,
       busy: !!voice.busy || !!mutation,
       hotwords: voice.hotwordsText,
+      idleTimeoutMs: voice.idleTimeoutMs,
       ...(multi && { backends: [...voice.runtimes.keys()], storedBytes }),
       ...(currentRuntime.target.accelerator && { accelerator: currentRuntime.target.accelerator }),
       ...(voice.active.runtime !== currentRuntime && {
@@ -179,6 +189,14 @@ export function createManager(speech, voice) {
       try { await mutation } finally { mutation = undefined }
       return catalog()
     }
+    if (action === 'idle') {
+      let next
+      try { next = parseIdleTimeoutMs(input?.idleTimeoutMs) } catch (failure) { throw error('invalid', failure.message) }
+      if (mutation) throw busy()
+      mutation = voice.saveIdleTimeout(next)
+      try { await mutation } finally { mutation = undefined }
+      return catalog()
+    }
     if (!ACTIONS.includes(action) && !(allowRemoval && action === 'remove')) throw error('invalid', 'Unknown operation.')
     const item = voice.allModels.find(entry => entry.model.id === input.id)
     if (!item) throw error('invalid', 'Unknown model.')
@@ -225,12 +243,12 @@ export function registerManager(ctx, voice) {
     child.effect(() => child.connection.fetch.register(managerRoute(manager)))
   })
   const multi = !!voice && voice.runtimes.size > 1
-  const baseActions = voice ? [...ACTIONS, 'hotwords'] : ['list']
+  const baseActions = voice ? [...ACTIONS, 'hotwords', 'idle'] : ['list']
   const toolActions = multi ? [...baseActions, 'backend'] : baseActions
   ctx.inject(['tools', 'sandboxPolicy'], child => {
     child.effect(() => child.tools.register({
       name: 'qwen3_asr_models',
-      description: 'List local speech models, runtime status, recognition hotwords and download progress. Full access is required to prepare, cancel, select, switch engines, update hotwords or use Qwen for voice input. Deletion requires confirmation in the plugin page.',
+      description: 'List local speech models, runtime status, recognition hotwords, idle unload timeout and download progress. Full access is required to prepare, cancel, select, switch engines, update hotwords, set idle unload or use Qwen for voice input. Deletion requires confirmation in the plugin page.',
       parameters: {
         type: 'object', required: ['action'], additionalProperties: false,
         properties: {
@@ -239,6 +257,7 @@ export function registerManager(ctx, voice) {
           ...(voice && {
             id: { type: 'string', enum: voice.allModels.map(item => item.model.id), description: 'Model for prepare, cancel, select or use.' },
             hotwords: { type: 'string', description: 'Comma-separated recognition terms (prefer English proper nouns) for the hotwords action.' },
+            idleTimeoutMs: { type: 'integer', minimum: 0, maximum: 2_147_483_647, description: 'Milliseconds before unloading an idle worker (0 keeps it loaded) for the idle action.' },
           }),
         },
       },

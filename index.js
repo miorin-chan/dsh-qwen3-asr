@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { Worker } from './worker.js'
 import { CATALOGS, MLX_MODELS, ModelStore } from './models.js'
 import { installRuntime, runtimeReady, targetsFor } from './runtime.js'
-import { openPreferences, parseHotwords, registerManager } from './manager.js'
+import { openPreferences, parseHotwords, parseIdleTimeoutMs, registerManager } from './manager.js'
 
 const LANGUAGES = ['auto', 'zh', 'en', 'yue', 'ja', 'ko']
 const PROVIDER_ID = 'qwen3-asr-1.7b'
@@ -93,7 +93,7 @@ class Runtime {
     }
   }
 
-  run(provider, signal, operation) {
+  run(provider, signal, operation, waking = Boolean(operation)) {
     this.coordinator.clearIdleTimer()
     this.coordinator.pendingRuns++
     const result = this.coordinator.tail.then(async () => {
@@ -106,12 +106,14 @@ class Runtime {
       }
       const setup = provider.preparation
       if (setup.snapshot().phase !== 'ready') {
-        setup.set({ phase: operation ? 'waking' : 'loading', step: 'load', startedAt: Date.now() })
+        setup.set({ phase: waking ? 'waking' : 'loading', step: 'load', startedAt: Date.now() })
         const abort = () => { void provider.worker.stop() }
         signal.addEventListener('abort', abort, { once: true })
         try {
           await provider.worker.ensureStarted()
           signal.throwIfAborted()
+          // Re-bind in case a GGUF GPU warmup exit cleared current before CPU retry succeeded.
+          this.coordinator.current = provider
           setup.set({ phase: 'ready' })
         } catch (error) {
           await provider.worker.stop()
@@ -162,12 +164,60 @@ class Preparation {
     const { runtime, removing } = this.provider
     if (removing || runtime.lifetime.signal.aborted) throw new Error('Model unavailable')
     // A warm worker can outlive shared files removed by another installation.
-    if (this.downloading || this.state.phase === 'waking') return
+    if (this.downloading || this.waking || this.state.phase === 'waking') return
+    // Stay in standby while verifying files so DSH keeps the active provider recordable.
+    if (this.state.phase === 'standby' && runtime.selected === this.provider && !this.task) {
+      this.wake()
+      return
+    }
     if (runtime.installing && runtime.installing !== this) throw new Error('Another model is being prepared')
     runtime.installing = this
     this.downloading = true
     // A click during the startup probe joins it and continues with explicit preparation.
     this.start(true)
+  }
+
+  wake() {
+    const { runtime, model } = this.provider
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, runtime.lifetime.signal])
+    this.controller = controller
+    this.waking = true
+    const task = (async () => {
+      try {
+        const { complete } = await runtime.store.inspect(model)
+        signal.throwIfAborted()
+        const ready = complete && await runtime.check()
+        signal.throwIfAborted()
+        if (!ready) {
+          if (runtime.installing && runtime.installing !== this) {
+            throw new Error('Another model is being prepared')
+          }
+          runtime.installing = this
+          this.downloading = true
+          // Clear this wake task before chaining so start(true) does not await itself.
+          this.waking = false
+          this.task = undefined
+          await this.start(true)
+          return
+        }
+        await runtime.run(this.provider, signal, undefined, true)
+      } catch (error) {
+        if (signal.aborted) {
+          if (this.state.phase !== 'ready' && this.state.phase !== 'standby') {
+            this.set({ phase: 'standby' })
+          }
+        } else if (this.state.phase !== 'failed') {
+          this.set({ phase: 'failed', message: error.message })
+        }
+      }
+    })().finally(() => {
+      if (this.task !== task) return
+      this.waking = false
+      this.task = this.controller = undefined
+    })
+    this.task = task
+    return task
   }
 
   start(download) {
@@ -235,6 +285,10 @@ class Recognizer {
       ...(gguf && { modelFile: model.files[0][0], cpuOnly: runtime.target.cpuOnly }),
       maxNewTokens: config.maxNewTokens ?? 2048,
       onExit: (error) => {
+        if (this.runtime.coordinator.current === this) {
+          this.runtime.coordinator.current = undefined
+          this.runtime.coordinator.clearIdleTimer()
+        }
         if (this.preparation.snapshot().phase !== 'ready') return
         if (error) runtime.status = 'unchecked'
         this.preparation.set(error ? { phase: 'failed', message: error.message } : { phase: 'standby' })
@@ -325,6 +379,20 @@ class VoiceInput {
   get info() { return this.active.info }
   get hotwords() { return this.coordinator.hotwords }
   get hotwordsText() { return this.coordinator.hotwords.join(', ') }
+  get idleTimeoutMs() { return this.coordinator.idleTimeoutMs }
+
+  async saveIdleTimeout(ms) {
+    const next = parseIdleTimeoutMs(ms)
+    const prev = this.preferences.get('voice')
+    await this.preferences.put('voice', {
+      ...prev,
+      model: prev?.model ?? this.active.model.id,
+      idleTimeoutMs: next,
+    })
+    this.coordinator.idleTimeoutMs = next
+    this.coordinator.scheduleIdleUnload()
+    this.notify()
+  }
 
   async saveHotwords(raw) {
     const list = parseHotwords(raw)
@@ -378,10 +446,7 @@ export async function registerVoice(ctx, config, targetOrTargets) {
     ? targetOrTargets.filter(Boolean)
     : targetOrTargets ? [targetOrTargets] : []
   if (targets.length === 0) return registerManager(ctx)
-  const idleTimeoutMs = config.idleTimeoutMs ?? 300_000
-  if (!Number.isInteger(idleTimeoutMs) || idleTimeoutMs < 0 || idleTimeoutMs > 2_147_483_647) {
-    throw new Error('Qwen3-ASR idleTimeoutMs must be an integer between 0 and 2147483647')
-  }
+  const configuredIdleTimeoutMs = parseIdleTimeoutMs(config.idleTimeoutMs ?? 300_000)
   const configuredHotwords = config.hotwords === undefined ? Object.freeze([]) : parseHotwords(config.hotwords)
   const coordinator = {
     lifetime: new AbortController(),
@@ -390,7 +455,7 @@ export async function registerVoice(ctx, config, targetOrTargets) {
     installing: undefined,
     selected: undefined,
     hotwords: configuredHotwords,
-    idleTimeoutMs,
+    idleTimeoutMs: configuredIdleTimeoutMs,
     idleTimer: undefined,
     pendingRuns: 0,
     clearIdleTimer() {
@@ -443,6 +508,9 @@ export async function registerVoice(ctx, config, targetOrTargets) {
   const saved = preferences.get('voice')
   if (saved?.hotwords !== undefined) {
     coordinator.hotwords = parseHotwords(saved.hotwords)
+  }
+  if (saved?.idleTimeoutMs !== undefined) {
+    coordinator.idleTimeoutMs = parseIdleTimeoutMs(saved.idleTimeoutMs)
   }
   const savedModel = saved?.model && allModels.find(item => item.model.id === saved.model)
   let selectedBackend

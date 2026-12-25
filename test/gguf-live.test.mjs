@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import { mount } from '../fixtures/host.mjs'
 import { GGUF_MODELS } from '../models.js'
 import { runtimeReady, targetFor } from '../runtime.js'
-import { readWavPcm16Mono16k } from '../wav.js'
+import { joinChunkTranscripts, readWavPcm16Mono16k, splitPcmAtSilence } from '../wav.js'
 
 function buildWav({
   audioFormat = 1,
@@ -94,6 +94,121 @@ test('WAV parser rejects non-RIFF, wrong formats, missing fmt and truncated data
   for (const bad of cases) {
     assert.throws(() => readWavPcm16Mono16k(bad), /Expected a 16 kHz mono PCM16 WAV recording/)
   }
+})
+
+function buildTone(seconds, amplitude = 0.5, sampleRate = 16_000) {
+  const pcm = new Float32Array(Math.round(seconds * sampleRate))
+  for (let i = 0; i < pcm.length; i++) {
+    pcm[i] = amplitude * Math.sin((2 * Math.PI * 440 * i) / sampleRate)
+  }
+  return pcm
+}
+
+test('splitPcmAtSilence leaves clips up to 60 s untouched and rejects non-Float32Array input', () => {
+  for (const length of [0, 16_000 * 16, 16_000 * 60]) {
+    const pcm = new Float32Array(length)
+    const chunks = splitPcmAtSilence(pcm)
+    assert.equal(chunks.length, 1)
+    assert.equal(chunks[0], pcm)
+  }
+  for (const bad of [null, undefined, [], [0, 0.1], new Int16Array(10), new Uint8Array(10), 'pcm']) {
+    assert.throws(() => splitPcmAtSilence(bad), TypeError)
+  }
+})
+
+test('splitPcmAtSilence splits a 105 s waveform inside the silence valley with zero-copy conservation', () => {
+  const sampleRate = 16_000
+  const pcm = buildTone(105, 0.5, sampleRate)
+  const valleyStart = 49.5 * sampleRate
+  const valleyEnd = 50.5 * sampleRate
+  for (let i = valleyStart; i < valleyEnd; i++) pcm[i] *= 0.002
+
+  const chunks = splitPcmAtSilence(pcm)
+  assert.equal(chunks.length, 2)
+  assert.equal(chunks[0].length + chunks[1].length, pcm.length)
+  assert.ok(chunks[0].length >= valleyStart && chunks[0].length <= valleyEnd,
+    `expected split inside [${valleyStart}, ${valleyEnd}], got ${chunks[0].length}`)
+  assert.equal(chunks[0].buffer, pcm.buffer)
+  assert.equal(chunks[1].buffer, pcm.buffer)
+  assert.equal(chunks[0].byteOffset, 0)
+  assert.equal(chunks[1].byteOffset, chunks[0].byteLength)
+})
+
+test('splitPcmAtSilence splits continuous loud 120 s audio, threshold+1, and tight custom bounds cleanly', () => {
+  const sampleRate = 16_000
+  const loud = buildTone(120, 0.5, sampleRate)
+  const chunks = splitPcmAtSilence(loud)
+  assert.ok(chunks.length >= 3, `expected at least 3 chunks, got ${chunks.length}`)
+  assert.equal(chunks.reduce((sum, c) => sum + c.length, 0), loud.length)
+  for (const chunk of chunks) {
+    assert.ok(chunk.length <= 58 * sampleRate, `chunk exceeded 58 s: ${chunk.length}`)
+    assert.ok(chunk.length >= 10 * sampleRate, `chunk shorter than 10 s: ${chunk.length}`)
+  }
+
+  const justOver = buildTone(60, 0.5, sampleRate)
+  const extended = new Float32Array(justOver.length + 1)
+  extended.set(justOver)
+  const overChunks = splitPcmAtSilence(extended)
+  assert.equal(overChunks.length, 2)
+  assert.equal(overChunks[0].length + overChunks[1].length, extended.length)
+  assert.ok(overChunks[0].length <= 58 * sampleRate)
+  assert.ok(overChunks[1].length >= 10 * sampleRate)
+
+  const tight = buildTone(51, 0.5, sampleRate)
+  const tightChunks = splitPcmAtSilence(tight, {
+    thresholdSeconds: 50,
+    targetSeconds: 50,
+    maxChunkSeconds: 50,
+    searchSeconds: 5,
+    minTailSeconds: 10,
+  })
+  assert.equal(tightChunks.length, 2)
+  assert.equal(tightChunks[0].length + tightChunks[1].length, tight.length)
+  assert.ok(tightChunks[0].length <= 50 * sampleRate)
+  assert.ok(tightChunks[1].length >= 10 * sampleRate)
+})
+
+test('joinChunkTranscripts strips recognized Qwen headers and spaces only ASCII word boundaries', () => {
+  assert.equal(joinChunkTranscripts([]), '')
+  assert.equal(joinChunkTranscripts(['', '   ', 'language Chinese<asr_text>  ']), '')
+  assert.equal(
+    joinChunkTranscripts([
+      'language Chinese<asr_text>你好，',
+      '   ',
+      'language Chinese<asr_text>  世界。',
+    ]),
+    '你好，世界。',
+  )
+  assert.equal(
+    joinChunkTranscripts([
+      'language English<asr_text>Hello',
+      'language English<asr_text>world',
+      '2026',
+    ]),
+    'Hello world 2026',
+  )
+  assert.equal(
+    joinChunkTranscripts([
+      'language Cantonese<asr_text>香港',
+      'language English<asr_text>MLX',
+      '测试',
+    ]),
+    '香港MLX测试',
+  )
+  assert.equal(
+    joinChunkTranscripts([
+      'language Chinese\n<asr_text>前文',
+      'language Unknown<asr_text>kept',
+    ]),
+    '前文language Unknown<asr_text>kept',
+  )
+  assert.equal(
+    joinChunkTranscripts([
+      'prefix language Chinese<asr_text>literal',
+      'tail',
+    ]),
+    'prefix language Chinese<asr_text>literal tail',
+  )
 })
 
 const ggufTarget = targetFor(process, { backend: 'gguf' })

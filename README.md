@@ -38,12 +38,15 @@ DSH lists a single Qwen engine. **Download and prepare** uses the selection on t
 | Intel Mac, Windows x64, Linux x64 / ARM64 | `transcribe.cpp` (default: CPU on Intel Mac, Vulkan+CPU on Win/Linux) or sherpa-onnx (CPU) | GGUF: 0.6B Q8_0 (850.4 MB) / Q4_K_M (589.6 MB), 1.7B Q8_0 (2.19 GB) / Q4_K_M (1.32 GB). ONNX: 0.6B Q8 (929.5 MB), 1.7B Q8 (2.31 GB) |
 | Windows ARM64 | sherpa-onnx (CPU; set `TRANSCRIBE_LIBRARY` to enable a custom `transcribe.cpp` build) | ONNX: 0.6B Q8 (929.5 MB), 1.7B Q8 (2.31 GB) |
 
-Start with 0.6B (Q8_0 on `transcribe.cpp`, 8-bit on MLX).
-On `transcribe.cpp`, **0.6B Q4_K_M** (589.6 MB) is a recommended lightweight choice:
-it keeps mixed Chinese-English accuracy intact with smaller disk use and faster decoding.
+Start with 0.6B (Q8_0 on `transcribe.cpp`, 8-bit on MLX) for extra headroom against noise and accents.
+On `transcribe.cpp`, **0.6B Q4_K_M** (589.6 MB) is a compact pick: about 30% smaller and faster than Q8_0,
+with everyday mixed Chinese-English accuracy close to Q8_0.
 On MLX, keep **8-bit** for mixed speech and treat 4-bit as a smallest-footprint fallback.
-Try 1.7B if you have more memory. For uninterrupted mixed-language recordings longer than about 90 seconds,
-switch to **MLX** (0.6B or 1.7B 8-bit) to avoid leading-sentence drops seen on `transcribe.cpp` 1.7B Q8_0.
+Try 1.7B if you have more memory and want steadier detail on long sentences.
+On `transcribe.cpp`, `worker-gguf.js` bounds the KV cache context (`nCtx`)
+from `maxNewTokens` (clamped between 4096 and 16384 tokens instead of 65536) and splits recordings longer
+than 60 seconds at silence valleys before joining the chunk transcripts.
+**MLX** (0.6B or 1.7B 8-bit) remains available as an optional engine for comparison or long-form recordings.
 Qwen restores your profile's saved engine and model choice when available on this host.
 When your active model is already downloaded, switching **Inference engine** changes the catalog view
 without interrupting dictation; click **Switch** or **Choose for Qwen** on a prepared model
@@ -72,13 +75,18 @@ Linux needs glibc 2.27+. The optional Python backends also need Windows `tar.exe
   Click **Refresh** if progress stops updating.
   Downloading another model or browsing the other engine leaves the current transcription running.
 - At most one worker process stays warm across all engines.
-  The first recording after a restart loads the model.
-  Idle workers unload automatically after 5 minutes to free memory (configure `idleTimeoutMs`,
-  or set `0` to keep the worker warm) and wake transparently on the next dictation.
+  When a `standby` active model is prepared at recording start, it transitions `standby -> waking -> ready`
+  without dropping out of the recordable state, hiding wakeup behind speaking time.
+  Under **Idle unload**, choose **1m**, **5m** (default), **15m** or **Keep** (`idleTimeoutMs: 0`) to control
+  when an idle worker unloads and frees memory; custom values from configuration are shown directly.
+  The choice is saved in the current profile and overrides `config.idleTimeoutMs`.
   Switching models or engines waits for the current transcription and saves the new choice only
   after a successful warmup.
+  Returning to the plugin page or passing the idle timeout refreshes status once without continuous polling.
 - **Recognition hotwords** under the model list accepts up to 32 comma-separated terms (up to 64 characters each),
-  saved in the current profile and applied on the next recording without restarting a warm worker.
+  deduplicated case-insensitively while preserving first-seen casing and order.
+  Hotwords are saved in the current profile and applied on the next recording without restarting a warm worker,
+  and saving hotwords or idle unload does not lock model switching buttons.
   Prefer English proper nouns (for example `TypeScript, GitHub, DeepSeek, MLX`);
   common Chinese homophones can bias unrelated sentences.
 
@@ -112,8 +120,8 @@ Downloaded files stay on disk. You can still choose SenseVoice or cloud recognit
 | `modelDirectory` | unset | Absolute override for the original MLX 1.7B 8-bit model only. External folders cannot be deleted |
 | `backend` | `gguf` (or `onnx` on Windows ARM64) | Optional default backend (`gguf`, `mlx` or `onnx`) when no profile preference is saved |
 | `cpuOnly` | `false` | Set to `true` on Apple Silicon to disable GPU acceleration (`gguf` runs on CPU, Python uses `onnx`) |
-| `idleTimeoutMs` | `300000` | Unload an idle worker process after this many milliseconds (`0` keeps it warm) |
-| `maxNewTokens` | `2048` | Maximum output tokens per recording |
+| `idleTimeoutMs` | `300000` | Default milliseconds before unloading an idle worker (`0` keeps it warm; overridden once saved in the profile via the panel or `action: 'idle'`) |
+| `maxNewTokens` | `2048` | Maximum output tokens per recording (also bounds `transcribe.cpp` `nCtx` between 4096 and 16384) |
 | `hotwords` | empty | Optional default comma-separated hints (overridden once saved in the profile; prefer English proper nouns) |
 
 Managed Python uses `venv/bin/python` for MLX, `venv-onnx/bin/python` for CPU on Unix
@@ -126,9 +134,10 @@ DSH saves the model choice in the current profile.
 Qwen3-ASR accepts `auto`, `zh`, `en`, `yue`, `ja` and `ko`.
 FormalASR uses Chinese for both `auto` and `zh`.
 
-The `qwen3_asr_models` tool lists local models, runtime status, recognition hotwords and download progress.
-The tool needs full access to prepare a model, cancel a download, select a model,
-switch engines, update hotwords or enable Qwen for voice input.
+The `qwen3_asr_models` tool lists local models, runtime status, recognition hotwords,
+idle timeout and download progress.
+The tool needs full access to prepare a model, cancel a download, select a model, switch engines,
+update hotwords, set `idleTimeoutMs` (`action: 'idle'`) or enable Qwen for voice input.
 Deletion is available only on the plugin page.
 
 ## Checks

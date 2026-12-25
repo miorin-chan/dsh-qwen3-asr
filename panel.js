@@ -13,10 +13,13 @@ const ns = 'dsh-qwen3-asr'
 const bundle = '@miorin/dsh-qwen3-asr'
 const slot = 'plugins.bundle.config'
 const hints = {
-  'qwen3-asr-0.6b-gguf': 'recommended', 'qwen3-asr-0.6b-q4-gguf': 'fastLight',
-  'qwen3-asr-0.6b-8bit': 'recommended', 'qwen3-asr-0.6b-onnx': 'recommended',
-  'qwen3-asr-0.6b-4bit': 'light', 'qwen3-asr-formal-0.6b': 'formal',
+  'qwen3-asr-0.6b-gguf': 'recommended', 'qwen3-asr-0.6b-8bit': 'recommended', 'qwen3-asr-0.6b-onnx': 'recommended',
+  'qwen3-asr-0.6b-q4-gguf': 'fastLight', 'qwen3-asr-0.6b-4bit': 'light',
+  'qwen3-asr-1.7b-gguf': 'large', 'qwen3-asr-1.7b': 'large', 'qwen3-asr-1.7b-onnx': 'large',
+  'qwen3-asr-1.7b-q4-gguf': 'largeLight', 'qwen3-asr-1.7b-4bit': 'largeLight',
+  'qwen3-asr-formal-0.6b': 'formal',
 }
+const IDLE_PRESETS = [60000, 300000, 900000, 0]
 
 function normalizeHotwords(raw) {
   if (typeof raw !== 'string' || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(raw)) return undefined
@@ -24,9 +27,10 @@ function normalizeHotwords(raw) {
   const out = []
   for (const part of raw.split(/[,\uff0c\u3001;\uff1b\r\n]+/)) {
     const term = part.trim().replace(/[ \t]+/g, ' ')
-    if (!term || seen.has(term)) continue
+    const key = term.toLowerCase()
+    if (!term || seen.has(key)) continue
     if (term.length > 64) return undefined
-    seen.add(term)
+    seen.add(key)
     out.push(term)
   }
   return out.length <= 32 ? out.join(', ') : undefined
@@ -71,7 +75,12 @@ function panel(ui) {
     const [pending, setPending] = useState()
     const [confirm, setConfirm] = useState()
     const [hotwordsDraft, setHotwordsDraft] = useState()
+    const [savingHotwords, setSavingHotwords] = useState(false)
+    const [savingIdle, setSavingIdle] = useState(false)
     const current = useRef()
+    const hasList = useRef(false)
+    const hotwordsController = useRef()
+    const idleController = useRef()
     const checkingSelection = useRef()
     const refresh = async body => {
       // A scheduled progress read may race a click. Never interrupt a mutation.
@@ -102,23 +111,26 @@ function panel(ui) {
         const data = await response.json()
         if (controller.signal.aborted) return
         if (response.ok && Array.isArray(data.models)) {
+          hasList.current = true
           setFailed(undefined)
           setReadFailures(0)
           setList(data)
-          if (body?.action === 'hotwords') setHotwordsDraft(undefined)
           if (checkingSelection.current && !data.busy) {
             if (!data.models.some(item => item.active && item.id === checkingSelection.current)) setFailed('changed')
             checkingSelection.current = undefined
           }
         } else {
           if (!body) throw new Error('Model catalog unavailable')
-          if (data.catalog) setList(data.catalog)
+          if (data.catalog) {
+            hasList.current = true
+            setList(data.catalog)
+          }
           const reason = ['busy', 'protected', 'changed'].includes(data.error) ? data.error : data.error === 'prepare' ? 'unprepared' : 'failed'
           setFailed(reason)
         }
       } catch {
         if (controller.signal.aborted) return
-        if (!body && list) setReadFailures(count => count + 1)
+        if (!body && hasList.current) setReadFailures(count => count + 1)
         else setFailed(body ? 'failed' : 'unavailable')
       } finally {
         if (!controller.signal.aborted) {
@@ -127,10 +139,85 @@ function panel(ui) {
         }
       }
     }
+    const saveProfile = async (body, ref, setSaving, applyValue, onSuccess) => {
+      // Cancel an older read-only snapshot so it cannot overwrite the saved field.
+      if (current.current && !current.current.writing) {
+        current.current.controller.abort()
+        current.current = undefined
+      }
+      ref.current?.abort()
+      const controller = new AbortController()
+      ref.current = controller
+      setSaving(true)
+      setFailed(undefined)
+      try {
+        const url = new URL('api/qwen3-asr/models', document.baseURI)
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          cache: 'no-store',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+        })
+        const data = await response.json()
+        if (controller.signal.aborted) return
+        if (response.ok && Array.isArray(data.models)) {
+          hasList.current = true
+          setFailed(undefined)
+          setReadFailures(0)
+          setList(prev => prev ? applyValue(prev, data) : data)
+          onSuccess?.()
+        } else {
+          setFailed(data.error === 'busy' ? 'busy' : 'failed')
+        }
+      } catch {
+        if (controller.signal.aborted) return
+        setFailed('failed')
+      } finally {
+        if (!controller.signal.aborted) {
+          ref.current = undefined
+          setSaving(false)
+        }
+      }
+    }
+    const saveHotwords = value => saveProfile(
+      { action: 'hotwords', hotwords: value },
+      hotwordsController,
+      setSavingHotwords,
+      (prev, data) => ({ ...prev, hotwords: data.hotwords }),
+      () => setHotwordsDraft(undefined),
+    )
+    const saveIdleTimeout = ms => {
+      if (!Number.isInteger(ms) || ms < 0) return
+      return saveProfile(
+        { action: 'idle', idleTimeoutMs: ms },
+        idleController,
+        setSavingIdle,
+        (prev, data) => ({ ...prev, idleTimeoutMs: data.idleTimeoutMs }),
+      )
+    }
     useEffect(() => {
       void refresh()
-      return () => current.current?.controller.abort()
+      return () => {
+        current.current?.controller.abort()
+        hotwordsController.current?.abort()
+        idleController.current?.abort()
+      }
     }, [])
+    useEffect(() => {
+      const onVisibility = () => {
+        if (document.visibilityState === 'visible' && !current.current?.writing) void refresh()
+      }
+      document.addEventListener('visibilitychange', onVisibility)
+      return () => document.removeEventListener('visibilitychange', onVisibility)
+    }, [])
+    useEffect(() => {
+      if (!list || pending || !(list.idleTimeoutMs > 0) || !list.models.some(m => m.phase === 'ready')) return
+      const delay = list.idleTimeoutMs + 500
+      if (delay > 2_147_483_647) return
+      const timer = setTimeout(() => void refresh(), delay)
+      return () => clearTimeout(timer)
+    }, [list, pending])
     useEffect(() => {
       if (!list || pending || readFailures > 3) return
       const watching = list.busy || list.models.some(m => ['checking', 'waking', 'loading', 'cancelling'].includes(m.phase))
@@ -212,13 +299,13 @@ function panel(ui) {
     const commitHotwords = () => {
       if (hotwordsDraft === undefined || !hotwordsValid) return
       if (normalizedHotwords === savedHotwords) setHotwordsDraft(undefined)
-      else void refresh({ action: 'hotwords', hotwords: normalizedHotwords })
+      else void saveHotwords(normalizedHotwords)
     }
     const resetHotwords = () => {
       if (!savedHotwords) setHotwordsDraft(undefined)
       else {
         setHotwordsDraft('')
-        void refresh({ action: 'hotwords', hotwords: '' })
+        void saveHotwords('')
       }
     }
     const hotwordsRow = list && !unsupported && h(KnobRow, {
@@ -240,7 +327,7 @@ function panel(ui) {
           spellCheck: false,
           autoComplete: 'off',
           autoCapitalize: 'off',
-          disabled: !!pending,
+          disabled: savingHotwords,
           'aria-describedby': hotwordsValid ? 'q3-hotwords-hint' : 'q3-hotwords-hint q3-hotwords-error',
           'aria-invalid': !hotwordsValid || undefined,
           onChange: event => setHotwordsDraft(event.currentTarget.value),
@@ -259,11 +346,35 @@ function panel(ui) {
           icon: IconRefreshOutlineRegular ? h(IconRefreshOutlineRegular, { size: 13, 'aria-hidden': true }) : undefined,
           title: t('hotwordsReset'),
           'aria-label': t('hotwordsReset'),
-          disabled: !!pending || (!hotwordsText && !savedHotwords),
+          disabled: savingHotwords || (!hotwordsText && !savedHotwords),
           onMouseDown: event => event.preventDefault(),
           onClick: resetHotwords,
         }),
       ),
+    })
+    const idleTimeoutMs = typeof list?.idleTimeoutMs === 'number' ? list.idleTimeoutMs : 300000
+    const idleOptions = [
+      ...(!IDLE_PRESETS.includes(idleTimeoutMs)
+        ? [{ value: String(idleTimeoutMs), label: `${Math.max(1, Math.round(idleTimeoutMs / 1000))}s` }]
+        : []),
+      { value: '60000', label: t('idle1m') },
+      { value: '300000', label: t('idle5m') },
+      { value: '900000', label: t('idle15m') },
+      { value: '0', label: t('idleOff') },
+    ]
+    const idleRow = list && !unsupported && h(KnobRow, {
+      key: 'idle',
+      wrap: 'wide',
+      title: t('idleUnload'),
+      description: t('idleUnloadHint'),
+      control: h(SegmentedControl, {
+        id: 'q3-idle',
+        label: t('idleUnload'),
+        value: String(idleTimeoutMs),
+        disabled: savingIdle,
+        options: idleOptions,
+        onChange: val => void saveIdleTimeout(Number(val)),
+      }),
     })
     const engineRow = hasEngines && h(KnobRow, {
       key: 'engine',
@@ -292,6 +403,7 @@ function panel(ui) {
       engineRow,
       rows?.map(row),
       hotwordsRow,
+      idleRow,
       list?.using && list.models.some(m => m.active && m.complete && !m.external && !protectedRuntime(m)) &&
         summaryLine(t('switchFirst')),
       confirm && h(Modal, {
