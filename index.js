@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { Worker } from './worker.js'
 import { CATALOGS, MLX_MODELS, ModelStore } from './models.js'
 import { installRuntime, runtimeReady, targetsFor } from './runtime.js'
-import { openPreferences, registerManager } from './manager.js'
+import { openPreferences, parseHotwords, registerManager } from './manager.js'
 
 const LANGUAGES = ['auto', 'zh', 'en', 'yue', 'ja', 'ko']
 const PROVIDER_ID = 'qwen3-asr-1.7b'
@@ -94,6 +94,8 @@ class Runtime {
   }
 
   run(provider, signal, operation) {
+    this.coordinator.clearIdleTimer()
+    this.coordinator.pendingRuns++
     const result = this.coordinator.tail.then(async () => {
       signal.throwIfAborted()
       if (provider.removing) throw new Error('Model removal in progress')
@@ -124,7 +126,10 @@ class Runtime {
       return operation?.()
     })
     this.coordinator.tail = result.catch(() => {})
-    return result
+    return result.finally(() => {
+      this.coordinator.pendingRuns--
+      this.coordinator.scheduleIdleUnload()
+    })
   }
 }
 
@@ -221,7 +226,6 @@ class Recognizer {
     this.runtime = runtime
     this.inFlight = 0
     this.formal = model.id === 'qwen3-asr-formal-0.6b'
-    this.hotwords = (config.hotwords ?? '').split(',').map(word => word.trim()).filter(Boolean)
     this.preparation = new Preparation(this)
     const gguf = runtime.target.backend === 'gguf'
     this.worker = new Worker({
@@ -248,6 +252,8 @@ class Recognizer {
     }
   }
 
+  get hotwords() { return this.runtime.coordinator.hotwords }
+
   inspect() { return this.preparation.task ?? Promise.resolve() }
 
   async transcribe(input, caller) {
@@ -255,6 +261,7 @@ class Recognizer {
     signal.throwIfAborted()
     if (this.removing) throw new Error('Model removal in progress')
     this.inFlight++
+    if (this.runtime.coordinator.current === this) this.runtime.coordinator.clearIdleTimer()
     try {
       await this.inspect()
       signal.throwIfAborted()
@@ -268,7 +275,7 @@ class Recognizer {
           await writeFile(wavPath, input.audio, { flag: 'wx', mode: 0o600, signal })
           const { text, audioSeconds, inferenceSeconds } = await this.worker.transcribe({
             wavPath, language: this.formal ? 'zh' : input.language === 'auto' ? null : input.language,
-            hotwords: this.hotwords,
+            hotwords: [...this.runtime.coordinator.hotwords],
           }, signal)
           return { text: transcriptText(text), audioSeconds, inferenceSeconds }
         } finally {
@@ -279,6 +286,7 @@ class Recognizer {
       return transcript
     } finally {
       this.inFlight--
+      if (this.inFlight === 0) this.runtime.coordinator.scheduleIdleUnload()
     }
   }
 }
@@ -315,6 +323,20 @@ class VoiceInput {
   get active() { return this.coordinator.selected }
   get busy() { return !!this.coordinator.installing }
   get info() { return this.active.info }
+  get hotwords() { return this.coordinator.hotwords }
+  get hotwordsText() { return this.coordinator.hotwords.join(', ') }
+
+  async saveHotwords(raw) {
+    const list = parseHotwords(raw)
+    const prev = this.preferences.get('voice')
+    await this.preferences.put('voice', {
+      ...prev,
+      model: prev?.model ?? this.active.model.id,
+      hotwords: list.join(', '),
+    })
+    this.coordinator.hotwords = list
+    this.notify()
+  }
 
   async save(model) {
     // Leave unowned fields of version 1 intact across model switches.
@@ -356,12 +378,50 @@ export async function registerVoice(ctx, config, targetOrTargets) {
     ? targetOrTargets.filter(Boolean)
     : targetOrTargets ? [targetOrTargets] : []
   if (targets.length === 0) return registerManager(ctx)
+  const idleTimeoutMs = config.idleTimeoutMs ?? 300_000
+  if (!Number.isInteger(idleTimeoutMs) || idleTimeoutMs < 0 || idleTimeoutMs > 2_147_483_647) {
+    throw new Error('Qwen3-ASR idleTimeoutMs must be an integer between 0 and 2147483647')
+  }
+  const configuredHotwords = config.hotwords === undefined ? Object.freeze([]) : parseHotwords(config.hotwords)
   const coordinator = {
     lifetime: new AbortController(),
     tail: Promise.resolve(),
     current: undefined,
     installing: undefined,
     selected: undefined,
+    hotwords: configuredHotwords,
+    idleTimeoutMs,
+    idleTimer: undefined,
+    pendingRuns: 0,
+    clearIdleTimer() {
+      if (this.idleTimer !== undefined) {
+        clearTimeout(this.idleTimer)
+        this.idleTimer = undefined
+      }
+    },
+    scheduleIdleUnload() {
+      this.clearIdleTimer()
+      if (this.idleTimeoutMs <= 0 || this.pendingRuns > 0 || this.lifetime.signal.aborted) return
+      const active = this.current
+      if (!active || active.inFlight > 0 || active.removing || active.preparation.snapshot().phase !== 'ready') return
+      const timer = setTimeout(() => {
+        if (this.idleTimer === timer) this.idleTimer = undefined
+        if (this.pendingRuns > 0 || this.lifetime.signal.aborted) return
+        const task = this.tail.then(async () => {
+          if (this.pendingRuns > 0 || this.lifetime.signal.aborted) return
+          const current = this.current
+          if (!current || current !== active || current.inFlight > 0 || current.removing) return
+          this.current = undefined
+          await current.worker.stop()
+          if (current.preparation.snapshot().phase === 'ready') {
+            current.preparation.set({ phase: 'standby' })
+          }
+        })
+        this.tail = task.catch(() => {})
+      }, this.idleTimeoutMs)
+      timer.unref?.()
+      this.idleTimer = timer
+    },
   }
   const runtimes = new Map()
   const allModels = []
@@ -381,6 +441,9 @@ export async function registerVoice(ctx, config, targetOrTargets) {
   }
   const preferences = await openPreferences(ctx)
   const saved = preferences.get('voice')
+  if (saved?.hotwords !== undefined) {
+    coordinator.hotwords = parseHotwords(saved.hotwords)
+  }
   const savedModel = saved?.model && allModels.find(item => item.model.id === saved.model)
   let selectedBackend
   if (saved?.backend && runtimes.has(saved.backend)) {
@@ -409,6 +472,7 @@ export async function registerVoice(ctx, config, targetOrTargets) {
       }
     }
     return async () => {
+      coordinator.clearIdleTimer()
       coordinator.lifetime.abort()
       await Promise.all([unregister(), ...allModels.map(model => model.inspect())])
       await coordinator.tail

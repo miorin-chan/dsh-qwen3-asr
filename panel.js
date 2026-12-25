@@ -1,14 +1,35 @@
 import * as React from 'react'
-import { KnobsPanel, KnobRow, KNOBS_DANGER_CLASS, KNOBS_PREVIEW_CLASS } from '@miorin/dsh-plugin-knobs-ui'
+import {
+  KnobsPanel,
+  KnobRow,
+  KNOBS_DANGER_CLASS,
+  KNOBS_INPUT_GROUP_CLASS,
+  KNOBS_PREVIEW_CLASS,
+  KNOBS_RESET_BUTTON_CLASS,
+} from '@miorin/dsh-plugin-knobs-ui'
 import { labels } from './labels.js'
 
 const ns = 'dsh-qwen3-asr'
 const bundle = '@miorin/dsh-qwen3-asr'
 const slot = 'plugins.bundle.config'
 const hints = {
-  'qwen3-asr-0.6b-gguf': 'recommended', 'qwen3-asr-0.6b-q4-gguf': 'light',
+  'qwen3-asr-0.6b-gguf': 'recommended', 'qwen3-asr-0.6b-q4-gguf': 'fastLight',
   'qwen3-asr-0.6b-8bit': 'recommended', 'qwen3-asr-0.6b-onnx': 'recommended',
   'qwen3-asr-0.6b-4bit': 'light', 'qwen3-asr-formal-0.6b': 'formal',
+}
+
+function normalizeHotwords(raw) {
+  if (typeof raw !== 'string' || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(raw)) return undefined
+  const seen = new Set()
+  const out = []
+  for (const part of raw.split(/[,\uff0c\u3001;\uff1b\r\n]+/)) {
+    const term = part.trim().replace(/[ \t]+/g, ' ')
+    if (!term || seen.has(term)) continue
+    if (term.length > 64) return undefined
+    seen.add(term)
+    out.push(term)
+  }
+  return out.length <= 32 ? out.join(', ') : undefined
 }
 
 function formatTitle(name) {
@@ -26,6 +47,8 @@ const styles = `
 .q3-models .q3-status{margin:4px 0;overflow-wrap:anywhere}
 .q3-models .q3-tool{width:28px;padding:0}
 .q3-models .q3-path{overflow-wrap:anywhere;user-select:text}
+.q3-models .q3-hotwords-input{width:16rem;max-width:100%;min-width:0;box-sizing:border-box}
+@media (pointer:coarse){.q3-models .q3-hotwords-input input{font-size:16px}}
 .q3-models progress{display:block;max-width:100%;width:240px;height:6px;margin-top:4px;accent-color:var(--dsw-alias-brand-primary)}
 .q3-remove-modal[role=dialog]{max-height:100%}
 .q3-remove-modal .q3-remove-content{min-height:0;overflow:auto;overflow-wrap:anywhere}
@@ -40,13 +63,14 @@ function size(n) {
 
 function panel(ui) {
   const { createElement: h, useState, useEffect, useRef } = React
-  const { Button, Modal, SegmentedControl, StateDot, Tag, Tooltip, IconRefreshOutlineRegular, IconDownloadOutlineRegular, IconTrashOutlineRegular } = ui
+  const { Button, Input, Modal, SegmentedControl, StateDot, Tag, Tooltip, IconRefreshOutlineRegular, IconDownloadOutlineRegular, IconTrashOutlineRegular } = ui
   function Models({ t }) {
     const [list, setList] = useState()
     const [failed, setFailed] = useState()
     const [readFailures, setReadFailures] = useState(0)
     const [pending, setPending] = useState()
     const [confirm, setConfirm] = useState()
+    const [hotwordsDraft, setHotwordsDraft] = useState()
     const current = useRef()
     const checkingSelection = useRef()
     const refresh = async body => {
@@ -81,6 +105,7 @@ function panel(ui) {
           setFailed(undefined)
           setReadFailures(0)
           setList(data)
+          if (body?.action === 'hotwords') setHotwordsDraft(undefined)
           if (checkingSelection.current && !data.busy) {
             if (!data.models.some(item => item.active && item.id === checkingSelection.current)) setFailed('changed')
             checkingSelection.current = undefined
@@ -177,9 +202,69 @@ function panel(ui) {
     const runtimeLine = list && !unsupported ? `${t(tipKey)} · ${t(`runtime_${list.runtime}`)}` : undefined
     const summaryLine = (text, role) => h('p', { className: `q3-status ${KNOBS_PREVIEW_CLASS}`, role }, text)
     // Keep the recommended small model first without moving rows as selections change.
-    const recommended = item => Number(hints[item.id] === 'recommended')
-    const rows = list?.models.slice().sort((a, b) => recommended(b) - recommended(a))
+    const rank = item => hints[item.id] === 'recommended' ? 2 : hints[item.id] === 'fastLight' ? 1 : 0
+    const rows = list?.models.slice().sort((a, b) => rank(b) - rank(a))
     const storedSize = list?.storedBytes ?? list?.models.reduce((sum, model) => sum + model.installed, 0)
+    const savedHotwords = list?.hotwords ?? ''
+    const hotwordsText = hotwordsDraft ?? savedHotwords
+    const normalizedHotwords = normalizeHotwords(hotwordsText)
+    const hotwordsValid = normalizedHotwords !== undefined
+    const commitHotwords = () => {
+      if (hotwordsDraft === undefined || !hotwordsValid) return
+      if (normalizedHotwords === savedHotwords) setHotwordsDraft(undefined)
+      else void refresh({ action: 'hotwords', hotwords: normalizedHotwords })
+    }
+    const resetHotwords = () => {
+      if (!savedHotwords) setHotwordsDraft(undefined)
+      else {
+        setHotwordsDraft('')
+        void refresh({ action: 'hotwords', hotwords: '' })
+      }
+    }
+    const hotwordsRow = list && !unsupported && h(KnobRow, {
+      key: 'hotwords',
+      wrap: 'wide',
+      align: 'start',
+      title: t('hotwords'),
+      titleFor: 'q3-hotwords',
+      description: t('hotwordsHint'),
+      descriptionId: 'q3-hotwords-hint',
+      feedback: !hotwordsValid ? { id: 'q3-hotwords-error', tone: 'alert', text: t('hotwordsInvalid') } : undefined,
+      control: h('div', { className: KNOBS_INPUT_GROUP_CLASS },
+        h(Input, {
+          type: 'text',
+          id: 'q3-hotwords',
+          className: 'q3-hotwords-input',
+          value: hotwordsText,
+          placeholder: 'TypeScript, GitHub, DeepSeek, MLX',
+          spellCheck: false,
+          autoComplete: 'off',
+          autoCapitalize: 'off',
+          disabled: !!pending,
+          'aria-describedby': hotwordsValid ? 'q3-hotwords-hint' : 'q3-hotwords-hint q3-hotwords-error',
+          'aria-invalid': !hotwordsValid || undefined,
+          onChange: event => setHotwordsDraft(event.currentTarget.value),
+          onBlur: commitHotwords,
+          onKeyDown: event => {
+            if (event.key === 'Enter' && !event.nativeEvent?.isComposing) {
+              event.preventDefault()
+              commitHotwords()
+            }
+          },
+        }),
+        h(Button, {
+          variant: 'outline',
+          size: 'sm',
+          className: KNOBS_RESET_BUTTON_CLASS,
+          icon: IconRefreshOutlineRegular ? h(IconRefreshOutlineRegular, { size: 13, 'aria-hidden': true }) : undefined,
+          title: t('hotwordsReset'),
+          'aria-label': t('hotwordsReset'),
+          disabled: !!pending || (!hotwordsText && !savedHotwords),
+          onMouseDown: event => event.preventDefault(),
+          onClick: resetHotwords,
+        }),
+      ),
+    })
     const engineRow = hasEngines && h(KnobRow, {
       key: 'engine',
       title: t('engine'),
@@ -206,6 +291,7 @@ function panel(ui) {
       !list && !failed && h('progress', { 'aria-label': t('loading') }),
       engineRow,
       rows?.map(row),
+      hotwordsRow,
       list?.using && list.models.some(m => m.active && m.complete && !m.external && !protectedRuntime(m)) &&
         summaryLine(t('switchFirst')),
       confirm && h(Modal, {
@@ -230,7 +316,7 @@ export function apply(ctx) {
   const available = names => names.every(name => ui?.[name])
   ctx.inject(['slots', 'locale'], function registerModelSettings(ctx) {
     ctx.effect(() => ctx.locale.register(ns, labels))
-    const components = ['Button', 'Modal', 'SegmentedControl', 'Tag', 'StateDot', 'Tooltip']
+    const components = ['Button', 'Input', 'Modal', 'SegmentedControl', 'Tag', 'StateDot', 'Tooltip']
     const view = available(components) ? panel(ui) : undefined
     ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: bundle, locale: ns },
       view ?? (props => props.view === 'page' ? React.createElement('p', { role: 'alert' }, props.t('incompatible')) : null)))

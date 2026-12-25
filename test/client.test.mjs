@@ -47,9 +47,12 @@ test('the only slot is the model panel, including when shell controls are missin
   const files = await Promise.all(['index.d.ts', 'icons/index.d.ts'].map(file => readFile(new URL(file, types), 'utf8')))
   const declared = new Set(files.flatMap(text => Array.from(text.matchAll(/export (?:declare const |\{ )(\w+)/g), hit => hit[1])))
   const controls = Object.fromEntries([...declared].map(name => [name, name]))
-  for (const name of ['Button', 'StateDot', 'Tag', 'IconDownloadOutlineRegular', 'Modal']) assert.ok(controls[name], name)
-  for (const available of [controls, { ...controls, Modal: undefined }, undefined]) {
+  for (const name of ['Button', 'Input', 'Modal', 'SegmentedControl', 'StateDot', 'Tag', 'IconDownloadOutlineRegular', 'IconRefreshOutlineRegular']) {
+    assert.ok(controls[name], name)
+  }
+  for (const available of [controls, { ...controls, Modal: undefined }, { ...controls, Input: undefined }, undefined]) {
     const seen = []
+    const views = []
     const plugin = client.factory(id => {
       if (id !== primitives) return require(id)
       if (!available) throw new Error('No UI package')
@@ -68,6 +71,7 @@ test('the only slot is the model panel, including when shell controls are missin
         register(options, view) {
           assert.equal(typeof view, 'function')
           seen.push(options)
+          views.push(view)
           return () => seen.splice(seen.indexOf(options), 1)
         },
       },
@@ -76,6 +80,10 @@ test('the only slot is the model panel, including when shell controls are missin
     assert.equal(seen[0].name, 'plugins.bundle.config')
     assert.equal(seen[0].key, manifest.name)
     assert.equal(seen.length, 1)
+    if (available !== controls) {
+      const rendered = views[0]({ view: 'page', t: key => labels.en[key] })
+      assert.equal(rendered.props.role, 'alert')
+    }
     while (dispose.length) dispose.pop()()
     assert.equal(seen.length, 0)
   }
@@ -99,7 +107,7 @@ test('all manager locales translate the same actions, status messages and named 
     for (const status of ['unchecked', 'checking', 'required', 'invalidPython', 'missingNative', 'installing', 'ready']) {
       assert.ok(entries[`runtime_${status}`], `${locale}: ${status}`)
     }
-    for (const key of ['engine', 'ggufMetalTip', 'ggufVulkanTip', 'ggufCpuTip', 'activeOther']) {
+    for (const key of ['engine', 'ggufMetalTip', 'ggufVulkanTip', 'ggufCpuTip', 'activeOther', 'fastLight', 'hotwords', 'hotwordsHint', 'hotwordsReset', 'hotwordsInvalid']) {
       assert.ok(entries[key], `${locale}: ${key}`)
     }
     assert.match(entries.ggufMetalTip, /Metal/)

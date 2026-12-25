@@ -1,3 +1,28 @@
+export const MAX_HOTWORDS = 32
+export const MAX_HOTWORD_LENGTH = 64
+const CONTROL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
+const HOTWORD_SEPARATORS = /[,\uff0c\u3001;\uff1b\r\n]+/
+
+export function parseHotwords(raw) {
+  if (typeof raw !== 'string') throw new Error('Hotwords must be a string.')
+  if (CONTROL_CHARS.test(raw)) throw new Error('Hotwords cannot contain control characters.')
+  const seen = new Set()
+  const list = []
+  for (const part of raw.split(HOTWORD_SEPARATORS)) {
+    const term = part.trim().replace(/[ \t]+/g, ' ')
+    if (!term || seen.has(term)) continue
+    if (term.length > MAX_HOTWORD_LENGTH) {
+      throw new Error(`Each hotword must be at most ${MAX_HOTWORD_LENGTH} characters.`)
+    }
+    seen.add(term)
+    list.push(term)
+  }
+  if (list.length > MAX_HOTWORDS) {
+    throw new Error(`Enter at most ${MAX_HOTWORDS} hotwords.`)
+  }
+  return Object.freeze(list)
+}
+
 const BACKENDS = ['gguf', 'mlx', 'onnx']
 const valueSchema = {
   parse(value) {
@@ -5,6 +30,7 @@ const valueSchema = {
     if (value.backend !== undefined && !BACKENDS.includes(value.backend)) {
       throw new Error('Invalid voice backend preference')
     }
+    if (value.hotwords !== undefined) parseHotwords(value.hotwords)
     return value
   },
   safeParse(value) {
@@ -52,6 +78,7 @@ export function createManager(speech, voice) {
       runtime: currentRuntime.status,
       using,
       busy: !!voice.busy || !!mutation,
+      hotwords: voice.hotwordsText,
       ...(multi && { backends: [...voice.runtimes.keys()], storedBytes }),
       ...(currentRuntime.target.accelerator && { accelerator: currentRuntime.target.accelerator }),
       ...(voice.active.runtime !== currentRuntime && {
@@ -144,6 +171,14 @@ export function createManager(speech, voice) {
       try { await mutation } finally { mutation = undefined }
       return catalog()
     }
+    if (action === 'hotwords') {
+      if (typeof input?.hotwords !== 'string') throw error('invalid', 'Invalid hotwords.')
+      try { parseHotwords(input.hotwords) } catch (failure) { throw error('invalid', failure.message) }
+      if (mutation) throw busy()
+      mutation = voice.saveHotwords(input.hotwords)
+      try { await mutation } finally { mutation = undefined }
+      return catalog()
+    }
     if (!ACTIONS.includes(action) && !(allowRemoval && action === 'remove')) throw error('invalid', 'Unknown operation.')
     const item = voice.allModels.find(entry => entry.model.id === input.id)
     if (!item) throw error('invalid', 'Unknown model.')
@@ -190,17 +225,21 @@ export function registerManager(ctx, voice) {
     child.effect(() => child.connection.fetch.register(managerRoute(manager)))
   })
   const multi = !!voice && voice.runtimes.size > 1
-  const toolActions = multi ? [...ACTIONS, 'backend'] : ACTIONS
+  const baseActions = voice ? [...ACTIONS, 'hotwords'] : ['list']
+  const toolActions = multi ? [...baseActions, 'backend'] : baseActions
   ctx.inject(['tools', 'sandboxPolicy'], child => {
     child.effect(() => child.tools.register({
       name: 'qwen3_asr_models',
-      description: 'List local speech models, runtime status and download progress. Full access is required to prepare, cancel, select, switch engines or use Qwen for voice input. Deletion requires confirmation in the plugin page.',
+      description: 'List local speech models, runtime status, recognition hotwords and download progress. Full access is required to prepare, cancel, select, switch engines, update hotwords or use Qwen for voice input. Deletion requires confirmation in the plugin page.',
       parameters: {
         type: 'object', required: ['action'], additionalProperties: false,
         properties: {
-          action: { type: 'string', enum: voice ? toolActions : ['list'] },
+          action: { type: 'string', enum: toolActions },
           ...(multi && { backend: { type: 'string', enum: [...voice.runtimes.keys()], description: 'Inference engine for the backend action.' } }),
-          ...(voice && { id: { type: 'string', enum: voice.allModels.map(item => item.model.id), description: 'Model for prepare, cancel, select or use.' } }),
+          ...(voice && {
+            id: { type: 'string', enum: voice.allModels.map(item => item.model.id), description: 'Model for prepare, cancel, select or use.' },
+            hotwords: { type: 'string', description: 'Comma-separated recognition terms (prefer English proper nouns) for the hotwords action.' },
+          }),
         },
       },
       output: { schema: { type: 'string' }, render: (_, text) => [{ type: 'text', text }] },

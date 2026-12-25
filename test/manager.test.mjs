@@ -347,3 +347,149 @@ test('GGUF worker retries once on CPU after native warmup crash and surfaces Win
   await assert.rejects(spawnWorker.ensureStarted(), /ENOENT/)
   assert.equal(spawnCalls.mock.callCount(), 1)
 })
+
+test('idle workers unload after idleTimeoutMs, stay alive in flight, wake on demand and respect 0', async t => {
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
+  const root = await mkdtemp(join(tmpdir(), 'qwen-idle-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  for (const invalid of [-1, 1.5, '30', 2_147_483_648]) {
+    await assert.rejects(mount({ runtimeDirectory: root, idleTimeoutMs: invalid }, undefined, apple), /idleTimeoutMs/)
+  }
+
+  const host = await mount({ runtimeDirectory: root, idleTimeoutMs: 30 }, undefined, apple)
+  t.after(host.dispose)
+  const { voice } = host
+  await Promise.all(voice.models.map(item => item.inspect()))
+  const active = voice.active
+  active.preparation.set({ phase: 'standby' })
+  const ensureStarted = t.mock.method(active.worker, 'ensureStarted', async () => {})
+  const stop = t.mock.method(active.worker, 'stop', async () => {})
+  const release = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  let slow = false
+  t.mock.method(active.worker, 'transcribe', async () => {
+    if (slow) {
+      started.resolve()
+      return release.promise
+    }
+    return { text: '就绪。' }
+  })
+
+  assert.equal((await voice.transcribe(defaults, t.signal)).text, '就绪。')
+  assert.equal(active.preparation.snapshot().phase, 'ready')
+  assert.equal(ensureStarted.mock.callCount(), 1)
+
+  slow = true
+  const inFlight = voice.transcribe(defaults, t.signal)
+  await started.promise
+  await wait(55)
+  assert.equal(stop.mock.callCount(), 0)
+  assert.equal(active.preparation.snapshot().phase, 'ready')
+  release.resolve({ text: '完成。' })
+  assert.equal((await inFlight).text, '完成。')
+
+  await wait(65)
+  assert.equal(stop.mock.callCount(), 1)
+  assert.equal(voice.runtime.current, undefined)
+  assert.equal(active.preparation.snapshot().phase, 'standby')
+
+  slow = false
+  assert.equal((await voice.transcribe(defaults, t.signal)).text, '就绪。')
+  assert.equal(ensureStarted.mock.callCount(), 2)
+  assert.equal(active.preparation.snapshot().phase, 'ready')
+
+  const sticky = await mount({ runtimeDirectory: root, idleTimeoutMs: 0 }, undefined, apple)
+  t.after(sticky.dispose)
+  await Promise.all(sticky.voice.models.map(item => item.inspect()))
+  sticky.voice.active.preparation.set({ phase: 'standby' })
+  t.mock.method(sticky.voice.active.worker, 'ensureStarted', async () => {})
+  const stickyStop = t.mock.method(sticky.voice.active.worker, 'stop', async () => {})
+  t.mock.method(sticky.voice.active.worker, 'transcribe', async () => ({ text: '常驻。' }))
+  assert.equal((await sticky.voice.transcribe(defaults, t.signal)).text, '常驻。')
+  await wait(55)
+  assert.equal(stickyStop.mock.callCount(), 0)
+  assert.equal(sticky.voice.active.preparation.snapshot().phase, 'ready')
+})
+
+test('recognition hotwords validate, persist, override config and apply without restarting a warm worker', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'qwen-hotwords-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const tooMany = Array.from({ length: 33 }, (_, i) => `Term${i}`).join(', ')
+  for (const invalid of [123, 'bad\x00word', 'x'.repeat(65), tooMany]) {
+    await assert.rejects(mount({ runtimeDirectory: root, hotwords: invalid }, undefined, apple), /hotword/i)
+  }
+
+  const records = new Map()
+  const host = await mount({ runtimeDirectory: root, hotwords: 'InitialTerm, DSH' }, records, apple)
+  t.after(host.dispose)
+  const { voice, request, tool, ctx } = host
+  await Promise.all(voice.models.map(item => item.inspect()))
+  const { runtime } = voice
+  const installed = new Set([small, tiny])
+  t.mock.method(runtime, 'check', async () => true)
+  t.mock.method(runtime.store, 'inspect', async model => {
+    const complete = installed.has(model)
+    return { complete, bytes: complete ? model.bytes : 0, removable: complete }
+  })
+  const smallItem = voice.models.find(item => item.model === small)
+  const tinyItem = voice.models.find(item => item.model === tiny)
+  smallItem.preparation.set({ phase: 'standby' })
+  tinyItem.preparation.set({ phase: 'standby' })
+  const ensureStarted = t.mock.method(smallItem.worker, 'ensureStarted', async () => {})
+  t.mock.method(tinyItem.worker, 'ensureStarted', async () => {})
+  const transcribe = t.mock.method(smallItem.worker, 'transcribe', async () => ({ text: 'ok' }))
+  const tinyTranscribe = t.mock.method(tinyItem.worker, 'transcribe', async () => ({ text: 'ok2' }))
+
+  assert.equal((await request()).hotwords, 'InitialTerm, DSH')
+  assert.equal(records.size, 0)
+  assert.ok(tool.parameters.properties.action.enum.includes('hotwords'))
+  assert.equal(tool.parameters.properties.hotwords.type, 'string')
+  await assert.rejects(tool.execute({ action: 'hotwords', hotwords: 'MLX' }, { signal: t.signal }), /plugin page/)
+  ctx.sandboxPolicy.resolve = () => ({ mode: 'danger-full-access' })
+
+  for (const body of [
+    { action: 'hotwords' },
+    { action: 'hotwords', hotwords: 123 },
+    { action: 'hotwords', hotwords: 'bad\x00word' },
+    { action: 'hotwords', hotwords: 'x'.repeat(65) },
+    { action: 'hotwords', hotwords: tooMany },
+  ]) {
+    assert.equal((await request(body, 400)).error, 'invalid')
+  }
+  assert.equal((await request()).hotwords, 'InitialTerm, DSH')
+  assert.equal(records.size, 0)
+
+  await voice.transcribe(defaults, t.signal)
+  assert.deepEqual(transcribe.mock.calls[0].arguments[0].hotwords, ['InitialTerm', 'DSH'])
+  assert.equal(ensureStarted.mock.callCount(), 1)
+
+  const updated = JSON.parse(await tool.execute(
+    { action: 'hotwords', hotwords: '  TypeScript， GitHub、DeepSeek; TypeScript, MLX \n ' },
+    { signal: t.signal },
+  ))
+  assert.equal(updated.hotwords, 'TypeScript, GitHub, DeepSeek, MLX')
+  assert.deepEqual(records.get('voice'), {
+    model: small.id,
+    hotwords: 'TypeScript, GitHub, DeepSeek, MLX',
+  })
+
+  await voice.transcribe(defaults, t.signal)
+  assert.deepEqual(transcribe.mock.calls[1].arguments[0].hotwords, ['TypeScript', 'GitHub', 'DeepSeek', 'MLX'])
+  assert.equal(ensureStarted.mock.callCount(), 1)
+
+  await request({ action: 'select', id: tiny.id })
+  await voice.transcribe(defaults, t.signal)
+  assert.deepEqual(tinyTranscribe.mock.calls[0].arguments[0].hotwords, ['TypeScript', 'GitHub', 'DeepSeek', 'MLX'])
+
+  const reloaded = await mount({ runtimeDirectory: root, hotwords: 'InitialTerm, DSH' }, records, apple)
+  t.after(reloaded.dispose)
+  assert.equal((await reloaded.request()).hotwords, 'TypeScript, GitHub, DeepSeek, MLX')
+
+  const cleared = await reloaded.request({ action: 'hotwords', hotwords: '' })
+  assert.equal(cleared.hotwords, '')
+  assert.equal(records.get('voice').hotwords, '')
+
+  const reloadedCleared = await mount({ runtimeDirectory: root, hotwords: 'InitialTerm, DSH' }, records, apple)
+  t.after(reloadedCleared.dispose)
+  assert.equal((await reloadedCleared.request()).hotwords, '')
+})
