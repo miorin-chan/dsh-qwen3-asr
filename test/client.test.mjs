@@ -1,23 +1,25 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { test } from 'node:test'
-import { runInNewContext } from 'node:vm'
+import {
+  assertEightLocaleParity,
+  createTestContext,
+  loadClientBundle,
+} from '@miorin/dsh-plugin-test-kit'
 import { labels } from '../labels.js'
 
 const primitives = '@deepseek-ai/dsh-client-ui-primitives'
-const require = createRequire(import.meta.url)
 
-async function browserModule() {
+async function browserModule(bundleOptions = {}) {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url)))
   const clientPath = manifest.exports['./client']
-  const registrations = []
-  const loader = { load: entry => registrations.push(entry) }
-  const code = await readFile(new URL('../' + clientPath, import.meta.url), 'utf8')
-  runInNewContext(code, { window: { __ModuleLoader__: loader } })
-  assert.equal(registrations.length, 1)
-  assert.equal(registrations[0].id, manifest.name)
-  assert.equal(typeof registrations[0].factory, 'function')
+  const clientUrl = new URL('../' + clientPath, import.meta.url)
+  const code = await readFile(clientUrl, 'utf8')
+  const loaded = loadClientBundle(clientUrl, {
+    expectedId: manifest.name,
+    ...bundleOptions,
+  })
+  assert.equal(typeof loaded.plugin.apply, 'function')
   for (const path of ['client.js', 'models.js', 'manager.js', 'worker.py', 'worker.js', 'worker-gguf.js', 'wav.js', 'runtime.js',
     'requirements-mlx.txt', 'requirements-onnx.txt', 'licenses']) {
     assert.ok(manifest.files.includes(path))
@@ -25,7 +27,7 @@ async function browserModule() {
   assert.equal(manifest.optionalDependencies?.['transcribe-cpp'], '0.6.0')
   assert.doesNotMatch(manifest.files.join(' '), /glossary|cleanup|case-police|lobe-names|wanxiang|asr-polish/)
   assert.doesNotMatch(code, /conversation\.composer|glossary|dictation-refine|cleanup|transcribe-cpp|koffi/)
-  return { manifest, client: registrations[0], code }
+  return { manifest, loaded, code }
 }
 
 test('the packaged Web module uses the shell controls and never ships a second framework', async () => {
@@ -40,7 +42,7 @@ test('the packaged Web module uses the shell controls and never ships a second f
 })
 
 test('the only slot is the model panel, including when shell controls are missing', async () => {
-  const { manifest, client } = await browserModule()
+  const { manifest } = await browserModule()
   // Check the pinned public declaration names without needing a DOM to load the
   // UI package. No views are rendered as part of this registration check.
   const types = new URL('lib/types/client/', import.meta.resolve(primitives + '/package.json'))
@@ -50,55 +52,37 @@ test('the only slot is the model panel, including when shell controls are missin
   for (const name of ['Button', 'Input', 'Modal', 'SegmentedControl', 'StateDot', 'Tag', 'IconDownloadOutlineRegular', 'IconRefreshOutlineRegular', 'IconCloseOutlineRegular', 'IconPlusOutlineRegular']) {
     assert.ok(controls[name], name)
   }
+  const missingPackage = {
+    get [primitives]() { throw new Error('No UI package') },
+  }
   for (const available of [controls, { ...controls, Modal: undefined }, { ...controls, Input: undefined }, undefined]) {
-    const seen = []
-    const views = []
-    const plugin = client.factory(id => {
-      if (id !== primitives) return require(id)
-      if (!available) throw new Error('No UI package')
-      return available
-    })
-    const dispose = []
-    const ctx = {
-      inject: (names, register) => {
-        assert.deepEqual([...names], ['slots', 'locale'])
-        return register(ctx)
-      },
-      effect: start => dispose.push(start()),
-      locale: { register: () => () => {} },
-      slots: {
-        inject: (_slot, register) => dispose.push(register()),
-        register(options, view) {
-          assert.equal(typeof view, 'function')
-          seen.push(options)
-          views.push(view)
-          return () => seen.splice(seen.indexOf(options), 1)
-        },
-      },
+    const modules = available ? { [primitives]: available } : missingPackage
+    const { loaded } = await browserModule({ modules })
+    const ctx = createTestContext()
+    const baseInject = ctx.inject.bind(ctx)
+    ctx.inject = (names, register) => {
+      assert.deepEqual([...names], ['slots', 'locale'])
+      return baseInject(names, register)
     }
-    plugin.apply(ctx)
-    assert.equal(seen[0].name, 'plugins.bundle.config')
-    assert.equal(seen[0].key, manifest.name)
+    loaded.plugin.apply(ctx)
+    const seen = ctx.slots.entries('plugins.bundle.config')
+    assert.equal(seen[0].options.name, 'plugins.bundle.config')
+    assert.equal(seen[0].options.key, manifest.name)
     assert.equal(seen.length, 1)
+    assert.equal(typeof seen[0].component, 'function')
     if (available !== controls) {
-      const rendered = views[0]({ view: 'page', t: key => labels.en[key] })
+      const rendered = seen[0].component({ view: 'page', t: key => labels.en[key] })
       assert.equal(rendered.props.role, 'alert')
     }
-    while (dispose.length) dispose.pop()()
-    assert.equal(seen.length, 0)
+    ctx.disposeSync()
+    assert.equal(ctx.slots.size, 0)
+    ctx.assertClean()
   }
 })
 
 test('all manager locales translate the same actions, status messages and named placeholders', async () => {
-  const keys = Object.keys(labels.en).sort()
-  const params = entry => (entry.match(/\{\w+\}/g) ?? []).sort()
-  assert.equal(Object.keys(labels).length, 8)
+  assertEightLocaleParity(labels)
   for (const [locale, entries] of Object.entries(labels)) {
-    assert.deepEqual(Object.keys(entries).sort(), keys)
-    for (const key of keys) {
-      assert.ok(entries[key]?.trim())
-      assert.deepEqual(params(entries[key]), params(labels.en[key]), `${locale}.${key}`)
-    }
     const { meta } = JSON.parse(await readFile(new URL(`../locale/${locale}.json`, import.meta.url)))
     assert.ok(meta.title && meta.description)
     assert.doesNotMatch(meta.description, /1\.7B/)
