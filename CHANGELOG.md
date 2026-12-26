@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.5 — 2026-12-26
+
+- Support the DSH 0.4.0 release line.
+- Add `transcribe.cpp` as the default backend with backend selection, `Q4_K_M` guidance,
+  and legacy shared-root model cleanup.
+- Add idle worker unload presets, GGUF `nCtx` tuning, standby prewarm support,
+  and a quick-add hotwords management modal.
+
 ## 0.1.4 — 2026-12-22
 
 - Expose native plugin details to Atlas, unify third-party notices, shorten the detail page,
