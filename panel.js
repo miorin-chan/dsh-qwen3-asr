@@ -142,18 +142,24 @@ function panel(ui) {
         setPending(body)
       }
       try {
+        const transport = globalThis.__DSH_TRANSPORT__
+        const requestModels = (url, init) => (
+          transport && typeof transport.fetch === 'function'
+            ? transport.fetch('/api/qwen3-asr/models', init)
+            : globalThis.fetch(url, init)
+        )
         const url = new URL('api/qwen3-asr/models', document.baseURI)
         // A switch can queue behind a 180 s transcription and a 120 s warmup.
         // The host continues after a transport timeout. Recheck without resubmitting.
         const switching = body?.action === 'select'
         const timeout = AbortSignal.timeout(switching ? 330000 : body ? 150000 : 15000)
-        const response = await fetch(url, {
+        const response = await requestModels(url, {
           ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
           cache: 'no-store', signal: AbortSignal.any([controller.signal, timeout]),
         }).catch(error => {
           if (!switching || controller.signal.aborted) throw error
           checkingSelection.current = body.id
-          return fetch(url, { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) })
+          return requestModels(url, { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) })
         })
         const data = await response.json()
         if (controller.signal.aborted) return
@@ -198,14 +204,18 @@ function panel(ui) {
       setSaving(true)
       setFailed(undefined)
       try {
+        const transport = globalThis.__DSH_TRANSPORT__
         const url = new URL('api/qwen3-asr/models', document.baseURI)
-        const response = await fetch(url, {
+        const init = {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
           cache: 'no-store',
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
-        })
+        }
+        const response = await (transport && typeof transport.fetch === 'function'
+          ? transport.fetch('/api/qwen3-asr/models', init)
+          : globalThis.fetch(url, init))
         const data = await response.json()
         if (controller.signal.aborted) return
         if (response.ok && Array.isArray(data.models)) {

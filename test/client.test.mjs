@@ -105,3 +105,11 @@ test('all manager locales translate the same actions, status messages and named 
     if (detail !== undefined) assert.ok((await readFile(new URL('../' + detail, import.meta.url), 'utf8')).trim(), locale)
   }
 })
+
+test('model panel prefers globalThis.__DSH_TRANSPORT__.fetch over globalThis.fetch', async () => {
+  const source = await readFile(new URL('../panel.js', import.meta.url), 'utf8')
+  assert.match(source, /globalThis\.__DSH_TRANSPORT__/)
+  assert.match(source, /transport\.fetch\('\/api\/qwen3-asr\/models',\s*init\)/)
+  assert.equal((source.match(/\bglobalThis\.fetch\(/g) ?? []).length, 2, 'only the two fallback branches call globalThis.fetch')
+  assert.equal((source.match(/(?<![.\w])fetch\(/g) ?? []).length, 0, 'no bare fetch calls remain in panel.js')
+})
