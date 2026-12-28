@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6 — 2026-12-28
+
+- Stop standby prewarming from downloading missing model files in the background.
+- Prefer the DSH transport for model catalog requests when available.
+
 ## 0.1.5 — 2026-12-26
 
 - Support the DSH 0.4.0 release line.
