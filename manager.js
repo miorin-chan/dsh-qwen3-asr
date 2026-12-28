@@ -205,7 +205,7 @@ export function createManager(speech, voice) {
     } else if (mutation || (voice.busy && voice.coordinator.installing !== item?.preparation)) {
       throw busy()
     } else if (action === 'prepare') {
-      item.preparation.prepare()
+      item.preparation.prepare({ download: true })
     } else {
       if (voice.busy) throw busy()
       mutation = change(input, item)

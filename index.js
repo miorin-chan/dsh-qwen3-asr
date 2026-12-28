@@ -159,14 +159,14 @@ class Preparation {
     return this.start(false)
   }
 
-  prepare({ downloadSource } = {}) {
+  prepare({ downloadSource, download = false } = {}) {
     if (downloadSource !== undefined && downloadSource !== SOURCE) throw new Error('Unknown model download source')
     const { runtime, removing } = this.provider
     if (removing || runtime.lifetime.signal.aborted) throw new Error('Model unavailable')
     // A warm worker can outlive shared files removed by another installation.
     if (this.downloading || this.waking || this.state.phase === 'waking') return
     // Stay in standby while verifying files so DSH keeps the active provider recordable.
-    if (this.state.phase === 'standby' && runtime.selected === this.provider && !this.task) {
+    if (this.state.phase === 'standby' && !download && downloadSource === undefined && runtime.selected === this.provider && !this.task) {
       this.wake()
       return
     }
@@ -190,15 +190,7 @@ class Preparation {
         const ready = complete && await runtime.check()
         signal.throwIfAborted()
         if (!ready) {
-          if (runtime.installing && runtime.installing !== this) {
-            throw new Error('Another model is being prepared')
-          }
-          runtime.installing = this
-          this.downloading = true
-          // Clear this wake task before chaining so start(true) does not await itself.
-          this.waking = false
-          this.task = undefined
-          await this.start(true)
+          this.set({ phase: 'unprepared' })
           return
         }
         await runtime.run(this.provider, signal, undefined, true)

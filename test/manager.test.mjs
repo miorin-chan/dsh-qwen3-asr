@@ -653,11 +653,17 @@ test('preparing a standby active model wakes in place without checking or busy, 
   await voice.preparation.cancel()
   assert.equal(active.preparation.snapshot().phase, 'standby')
 
-  // Missing files while in standby seamlessly fall through to download and ready.
+  // Missing files while in standby return to unprepared without downloading until explicitly requested.
   installed.delete(small)
   active.worker.ensureStarted.mock.mockImplementation(async () => {})
   const download = t.mock.method(runtime.store, 'download', async model => { installed.add(model) })
   voice.preparation.prepare()
+  await active.inspect()
+  assert.equal(download.mock.callCount(), 0)
+  assert.equal(active.preparation.snapshot().phase, 'unprepared')
+  assert.equal(voice.busy, false)
+
+  voice.preparation.prepare({ download: true })
   await active.inspect()
   assert.equal(download.mock.callCount(), 1)
   assert.equal(active.preparation.snapshot().phase, 'ready')
