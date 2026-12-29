@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.7 — 2026-12-28
+
+- Bundle the pure-ESM `transcribe-cpp` and `koffi` loader into `transcribe-cpp.js` and depend directly
+  on the script-free `@koromix/koffi-*` and `@transcribe-cpp/*` prebuilt `optionalDependencies`,
+  eliminating dependency install scripts.
+
 ## 0.1.6 — 2026-12-28
 
 - Stop standby prewarming from downloading missing model files in the background.
