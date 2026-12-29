@@ -24,7 +24,7 @@ async function main() {
   const nCtx = Math.min(16_384, Math.max(4096, maxNewTokens + 2048))
   const nThreads = defaultThreads()
 
-  const { TranscribeModel, setLogHandler } = await import('transcribe-cpp')
+  const { TranscribeModel, setLogHandler } = await import('./transcribe-cpp.js')
   setLogHandler((_level, message) => {
     process.stderr.write(`${message}\n`)
   })

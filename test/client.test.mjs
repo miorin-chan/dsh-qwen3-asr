@@ -20,11 +20,25 @@ async function browserModule(bundleOptions = {}) {
     ...bundleOptions,
   })
   assert.equal(typeof loaded.plugin.apply, 'function')
-  for (const path of ['client.js', 'models.js', 'manager.js', 'worker.py', 'worker.js', 'worker-gguf.js', 'wav.js', 'runtime.js',
+  for (const path of ['client.js', 'models.js', 'manager.js', 'worker.py', 'worker.js', 'worker-gguf.js', 'transcribe-cpp.js', 'wav.js', 'runtime.js',
     'requirements-mlx.txt', 'requirements-onnx.txt', 'licenses']) {
     assert.ok(manifest.files.includes(path))
   }
-  assert.equal(manifest.optionalDependencies?.['transcribe-cpp'], '0.6.0')
+  assert.deepEqual(manifest.optionalDependencies, {
+    '@koromix/koffi-darwin-arm64': '3.5.1',
+    '@koromix/koffi-darwin-x64': '3.5.1',
+    '@koromix/koffi-linux-arm64': '3.5.1',
+    '@koromix/koffi-linux-x64': '3.5.1',
+    '@koromix/koffi-win32-arm64': '3.5.1',
+    '@koromix/koffi-win32-x64': '3.5.1',
+    '@transcribe-cpp/darwin-arm64-metal': '0.6.0',
+    '@transcribe-cpp/darwin-x64-cpu': '0.6.0',
+    '@transcribe-cpp/linux-arm64-cpu-vulkan': '0.6.0',
+    '@transcribe-cpp/linux-x64-cpu-vulkan': '0.6.0',
+    '@transcribe-cpp/win32-x64-cpu-vulkan': '0.6.0',
+  })
+  assert.equal(manifest.dependencies?.['transcribe-cpp'], undefined)
+  assert.equal(manifest.dependencies?.['koffi'], undefined)
   assert.doesNotMatch(manifest.files.join(' '), /glossary|cleanup|case-police|lobe-names|wanxiang|asr-polish/)
   assert.doesNotMatch(code, /conversation\.composer|glossary|dictation-refine|cleanup|transcribe-cpp|koffi/)
   return { manifest, loaded, code }

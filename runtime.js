@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve, win32 } from 'node:path'
+import { dirname, join, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const UV_VERSION = '0.13.9'
@@ -124,11 +124,9 @@ function run(command, args, { env = process.env, signal, cwd }) {
 async function nativeRuntimeReady(target, signal) {
   signal?.throwIfAborted()
   try {
-    // Neither transcribe-cpp nor koffi exports ./package.json, and under strict
-    // pnpm isolation koffi and @transcribe-cpp/* resolve from transcribe-cpp itself.
-    const entry = fileURLToPath(import.meta.resolve('transcribe-cpp'))
-    const tcRequire = createRequire(join(resolve(dirname(entry), '..'), 'package.json'))
-    tcRequire.resolve('koffi')
+    await access(fileURLToPath(new URL('./transcribe-cpp.js', import.meta.url)), constants.R_OK)
+    const localRequire = createRequire(import.meta.url)
+    localRequire.resolve(`@koromix/koffi-${target.platform}-${target.arch}`)
     if (process.env.TRANSCRIBE_LIBRARY && target.platform === process.platform && target.arch === process.arch) {
       await access(process.env.TRANSCRIBE_LIBRARY, constants.R_OK)
       return true
@@ -140,7 +138,7 @@ async function nativeRuntimeReady(target, signal) {
     for (const tuple of candidates) {
       let dir
       try {
-        dir = dirname(tcRequire.resolve(`@transcribe-cpp/${tuple}/package.json`))
+        dir = dirname(localRequire.resolve(`@transcribe-cpp/${tuple}/package.json`))
       } catch {
         continue
       }

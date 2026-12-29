@@ -219,10 +219,11 @@ test('isolated ELECTRON_RUN_AS_NODE subprocess resolves transcribe-cpp artifactD
   timeout: 30_000,
 }, async () => {
   const script = [
-    'import("transcribe-cpp").then(async ({ artifactDir, getAvailableBackendsAsync }) => {',
+    'import("./transcribe-cpp.js").then(async ({ artifactDir, getAvailableBackendsAsync, version }) => {',
     '  const dir = artifactDir();',
     '  const backends = await getAvailableBackendsAsync();',
-    '  process.stdout.write(JSON.stringify({ dir, backends }) + "\\n");',
+    '  const nativeVersion = version();',
+    '  process.stdout.write(JSON.stringify({ dir, backends, nativeVersion }) + "\\n");',
     '}).catch((err) => {',
     '  process.stderr.write(String(err?.stack ?? err) + "\\n");',
     '  process.exitCode = 1;',
@@ -246,6 +247,7 @@ test('isolated ELECTRON_RUN_AS_NODE subprocess resolves transcribe-cpp artifactD
   assert.equal(lines.length, 1, `unexpected stdout output: ${stdout}`)
   const info = JSON.parse(lines[0])
   await access(info.dir)
+  assert.match(info.nativeVersion?.version ?? '', /^0\.6\.0\b/, JSON.stringify(info.nativeVersion))
   assert.ok(Array.isArray(info.backends) && info.backends.length > 0, JSON.stringify(info))
   if (process.platform === 'darwin' && process.arch === 'arm64') {
     assert.ok(info.backends.some(b => /metal/i.test(b.kind) || /metal/i.test(b.name)), JSON.stringify(info.backends))

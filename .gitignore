@@ -1,5 +1,6 @@
 node_modules/
 /client.js
+/transcribe-cpp.js
 .mlx-runtime/
 .onnx-runtime/
 __pycache__/

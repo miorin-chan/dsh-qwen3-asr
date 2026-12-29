@@ -27,6 +27,7 @@
     "client.js",
     "worker.js",
     "worker-gguf.js",
+    "transcribe-cpp.js",
     "wav.js",
     "worker.py",
     "runtime.js",
@@ -51,14 +52,26 @@
     "@miorin/local-model-cache": "0.1.0"
   },
   "optionalDependencies": {
-    "transcribe-cpp": "0.6.0"
+    "@koromix/koffi-darwin-arm64": "3.5.1",
+    "@koromix/koffi-darwin-x64": "3.5.1",
+    "@koromix/koffi-linux-arm64": "3.5.1",
+    "@koromix/koffi-linux-x64": "3.5.1",
+    "@koromix/koffi-win32-arm64": "3.5.1",
+    "@koromix/koffi-win32-x64": "3.5.1",
+    "@transcribe-cpp/darwin-arm64-metal": "0.6.0",
+    "@transcribe-cpp/darwin-x64-cpu": "0.6.0",
+    "@transcribe-cpp/linux-arm64-cpu-vulkan": "0.6.0",
+    "@transcribe-cpp/linux-x64-cpu-vulkan": "0.6.0",
+    "@transcribe-cpp/win32-x64-cpu-vulkan": "0.6.0"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-client-ui-primitives": "0.4.0-rc.1",
     "@miorin/dsh-plugin-knobs-ui": "0.1.2",
     "@miorin/dsh-plugin-test-kit": "0.1.1",
     "esbuild": "0.28.2",
-    "react": "19.3.1"
+    "koffi": "3.5.1",
+    "react": "19.3.1",
+    "transcribe-cpp": "0.6.0"
   },
   "dsh": {
     "bundle": {
