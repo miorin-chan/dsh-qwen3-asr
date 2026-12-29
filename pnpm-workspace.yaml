@@ -4,7 +4,7 @@ allowBuilds:
   "koffi@3.5.1": false
 minimumReleaseAgeExclude:
   - '@miorin/dsh-plugin-test-kit@0.1.1'
-  - '@miorin/local-model-cache@0.1.0'
+  - '@miorin/local-model-cache@0.1.0 || 0.1.1'
   - '@miorin/dsh-plugin-knobs-ui@0.1.2'
   - '@deepseek-ai/cordis@4.3.0'
   - '@deepseek-ai/cosmokit@1.11.0'

@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-qwen3-asr",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "type": "module",
   "description": "Transcribe speech locally with Qwen3-ASR on macOS, Windows and Linux.",
   "license": "MIT",
@@ -49,7 +49,7 @@
     "test": "npm run build && npm run check"
   },
   "dependencies": {
-    "@miorin/local-model-cache": "link:../../packages/local-model-cache"
+    "@miorin/local-model-cache": "0.1.1"
   },
   "optionalDependencies": {
     "@koromix/koffi-darwin-arm64": "3.5.1",

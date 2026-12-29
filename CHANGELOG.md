@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8 — 2026-12-29
+
+- Reuse shared uv runtime and cache root helpers from local-model-cache.
+- Expose switch control in atlas settings.
+
 ## 0.1.7 — 2026-12-28
 
 - Bundle the pure-ESM `transcribe-cpp` and `koffi` loader into `transcribe-cpp.js` and depend directly
