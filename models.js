@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto'
-import { constants, lstatSync, realpathSync, rmdirSync, unlinkSync } from 'node:fs'
+import { constants, lstatSync, rmdirSync, unlinkSync } from 'node:fs'
 import { lstat, open, stat } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import { createModelCache, defineModel, huggingFace } from '@miorin/local-model-cache'
+import { basename, dirname, isAbsolute, join, sep } from 'node:path'
+import { createModelCache, defineModel, huggingFace, normalizeCacheRoot } from '@miorin/local-model-cache'
 
 // Pinned Hugging Face snapshots. Use the upstream LFS SHA-256 for weights and
 // tokenizer.json, and the SHA-256 of the pinned file contents for Git blobs.
@@ -114,16 +113,6 @@ export const CATALOGS = Object.freeze({ gguf: GGUF_MODELS, mlx: MLX_MODELS, onnx
 
 const KNOWN = new Set([...GGUF_MODELS, ...MLX_MODELS, ...ONNX_MODELS])
 const LEGACY = MLX_MODELS[0]
-const TMP = resolve(tmpdir())
-const REAL_TMP = realpathSync(TMP)
-
-// Canonicalize only the OS temp-dir alias (e.g. macOS /var -> /private/var) so
-// local-model-cache keeps rejecting any symlink inside user or test roots.
-function normalizePrefix(path) {
-  const resolved = resolve(path)
-  return REAL_TMP !== TMP && (resolved === TMP || resolved.startsWith(TMP + sep))
-    ? REAL_TMP + resolved.slice(TMP.length) : resolved
-}
 
 async function entryInfo(path, probe = lstat) {
   try { return await probe(path, { bigint: true }) } catch (error) {
@@ -174,9 +163,9 @@ export class ModelStore {
         (dataRoot != null && !isAbsolute(dataRoot))) {
       throw new Error('Qwen3-ASR runtimeDirectory, modelDirectory and dataRoot must be absolute paths')
     }
-    this.runtime = normalizePrefix(runtimeDirectory)
-    this.root = dataRoot == null ? undefined : normalizePrefix(dataRoot)
-    this.override = modelDirectory == null ? undefined : normalizePrefix(modelDirectory)
+    this.runtime = normalizeCacheRoot(runtimeDirectory)
+    this.root = dataRoot == null ? undefined : normalizeCacheRoot(dataRoot)
+    this.override = modelDirectory == null ? undefined : normalizeCacheRoot(modelDirectory)
     this.#models = models == null ? KNOWN : new Set(models)
     this.#cache = createModelCache({
       root: this.root ?? this.runtime,

@@ -49,7 +49,7 @@
     "test": "npm run build && npm run check"
   },
   "dependencies": {
-    "@miorin/local-model-cache": "0.1.0"
+    "@miorin/local-model-cache": "link:../../packages/local-model-cache"
   },
   "optionalDependencies": {
     "@koromix/koffi-darwin-arm64": "3.5.1",

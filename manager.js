@@ -1,3 +1,5 @@
+import { parseIdleTimeoutMs as validateIdleTimeoutMs } from '@miorin/local-model-cache'
+
 export const MAX_HOTWORDS = 32
 export const MAX_HOTWORD_LENGTH = 64
 const CONTROL_CHARS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/
@@ -25,10 +27,7 @@ export function parseHotwords(raw) {
 }
 
 export function parseIdleTimeoutMs(value) {
-  if (!Number.isInteger(value) || value < 0 || value > 2_147_483_647) {
-    throw new Error('Qwen3-ASR idleTimeoutMs must be an integer between 0 and 2147483647')
-  }
-  return value
+  return validateIdleTimeoutMs(value, 'Qwen3-ASR idleTimeoutMs')
 }
 
 const BACKENDS = ['gguf', 'mlx', 'onnx']
