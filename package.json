@@ -44,9 +44,9 @@
   ],
   "scripts": {
     "build": "node build.mjs",
-    "prepare": "npm run build 1>&2",
+    "prepare": "pnpm run build 1>&2",
     "check": "node build.mjs --check && node --check client.js && node --test",
-    "test": "npm run build && npm run check"
+    "test": "pnpm run build && pnpm run check"
   },
   "dependencies": {
     "@miorin/local-model-cache": "0.1.1"
