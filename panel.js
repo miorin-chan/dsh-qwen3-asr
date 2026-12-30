@@ -92,14 +92,14 @@ const styles = `
 .q3-hotwords-modal .q3-hotwords-modal-input{flex:1 1 auto;min-width:0}
 .q3-hotwords-modal .q3-hotwords-note{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .q3-hotwords-modal .q3-hotwords-warn{color:var(--dsw-alias-state-warning-primary,var(--dsw-alias-label-secondary))}
-.q3-hotwords-modal .q3-hotwords-alert{color:var(--dsw-alias-state-error-primary)}
+.q3-remove-modal .q3-hotwords-alert,.q3-hotwords-modal .q3-hotwords-alert{margin:0;color:var(--dsw-alias-state-error-primary)}
 .q3-hotwords-modal .q3-hotwords-empty{margin:4px 0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}
 .q3-hotwords-modal .q3-hotwords-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-height:min(38dvh,280px);overflow:auto;padding:2px 0}
 .q3-hotwords-modal .q3-chip{box-sizing:border-box;display:inline-flex;align-items:center;gap:2px;min-height:28px;max-width:100%;padding:2px 4px 2px 10px;border-radius:var(--dsw-radius-sm,8px);box-shadow:inset 0 0 0 var(--dsh-hairline-width,0.5px) var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary);font-size:12.5px;line-height:18px}
 .q3-hotwords-modal .q3-chip[data-match]{box-shadow:inset 0 0 0 1px var(--dsw-alias-state-business-primary);background:color-mix(in srgb,var(--dsw-alias-state-business-primary) 10%,transparent)}
 .q3-hotwords-modal .q3-chip-text{min-width:0;overflow-wrap:anywhere}
 .q3-hotwords-modal .q3-chip-remove{width:20px;min-width:20px;height:20px;min-height:20px;padding:0;border-radius:4px;color:var(--dsw-alias-label-secondary)}
-.q3-hotwords-modal .q3-clear-all{color:var(--dsw-alias-state-error-primary);--dsh-button-outline-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 30%,transparent)}
+.q3-hotwords-modal .q3-clear-all{margin-inline-end:auto;color:var(--dsw-alias-state-error-primary);--dsh-button-outline-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 30%,transparent)}
 @media (hover:hover){.q3-hotwords-modal .q3-clear-all:hover:not(:disabled){background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,transparent)}}
 @media (pointer:coarse){.q3-models .q3-hotwords-input input,.q3-hotwords-modal .q3-hotwords-modal-input input{font-size:16px}}
 `
@@ -120,7 +120,7 @@ function panel(ui) {
     const [pending, setPending] = useState()
     const [confirm, setConfirm] = useState()
     const [quickAdd, setQuickAdd] = useState('')
-    const [hotwordsOpen, setHotwordsOpen] = useState(false)
+    const [hotwordsDialog, setHotwordsDialog] = useState()
     const [modalInput, setModalInput] = useState('')
     const [savingHotwords, setSavingHotwords] = useState(false)
     const [savingIdle, setSavingIdle] = useState(false)
@@ -192,7 +192,7 @@ function panel(ui) {
         }
       }
     }
-    const saveProfile = async (body, ref, setSaving, applyValue, onSuccess) => {
+    const saveProfile = async (body, ref, setSaving, applyValue, onSuccess, onFailure = reason => setFailed(reason)) => {
       // Cancel an older read-only snapshot so it cannot overwrite the saved field.
       if (current.current && !current.current.writing) {
         current.current.controller.abort()
@@ -225,11 +225,11 @@ function panel(ui) {
           setList(prev => prev ? applyValue(prev, data) : data)
           onSuccess?.()
         } else {
-          setFailed(data.error === 'busy' ? 'busy' : 'failed')
+          onFailure(data.error === 'busy' ? 'busy' : 'failed', data)
         }
       } catch {
         if (controller.signal.aborted) return
-        setFailed('failed')
+        onFailure('failed')
       } finally {
         if (!controller.signal.aborted) {
           ref.current = undefined
@@ -237,12 +237,13 @@ function panel(ui) {
         }
       }
     }
-    const saveHotwords = (value, onSuccess) => saveProfile(
-      { action: 'hotwords', hotwords: value },
+    const saveHotwords = (value, { onSuccess, onFailure, confirmHotwords } = {}) => saveProfile(
+      { action: 'hotwords', hotwords: value, confirmHotwords },
       hotwordsController,
       setSavingHotwords,
       (prev, data) => ({ ...prev, hotwords: data.hotwords }),
       onSuccess,
+      onFailure,
     )
     const saveIdleTimeout = ms => {
       if (!Number.isInteger(ms) || ms < 0) return
@@ -354,14 +355,16 @@ function panel(ui) {
     const commitQuickAdd = () => {
       if (savingHotwords || !quickAdd.trim() || !quickCheck.ok) return
       if (quickCheck.added === 0) setQuickAdd('')
-      else void saveHotwords(quickCheck.terms.join(', '), () => setQuickAdd(''))
+      else void saveHotwords(quickCheck.terms.join(', '), { onSuccess: () => setQuickAdd('') })
     }
+    const editHotwords = () => setHotwordsDialog({ step: 'edit' })
+    const closeHotwords = () => setHotwordsDialog(undefined)
     const openHotwordsModal = () => {
       if (quickAdd.trim() && !modalInput) {
         setModalInput(quickAdd)
         setQuickAdd('')
       }
-      setHotwordsOpen(true)
+      editHotwords()
     }
     const hotwordsRow = list && !unsupported && h(KnobRow, {
       key: 'hotwords',
@@ -416,25 +419,25 @@ function panel(ui) {
             onClick: commitQuickAdd,
           }, IconPlusOutlineRegular ? undefined : '+'),
         ),
-        h(Button, { variant: 'outline', size: 'sm', onClick: openHotwordsModal }, t('hotwordsAll')),
+        h(Button, { variant: 'outline', size: 'sm', disabled: savingHotwords, onClick: openHotwordsModal }, t('hotwordsAll')),
       ),
     })
     const modalCheck = mergeHotwordTerms(savedTerms, modalInput)
     const commitModalAdd = () => {
       if (savingHotwords || !modalInput.trim() || !modalCheck.ok) return
       if (modalCheck.added === 0) setModalInput('')
-      else void saveHotwords(modalCheck.terms.join(', '), () => setModalInput(''))
+      else void saveHotwords(modalCheck.terms.join(', '), { onSuccess: () => setModalInput('') })
     }
     const removeTerm = target => {
       const next = savedTerms.filter(item => item !== target)
       void saveHotwords(next.join(', '))
     }
     const needle = modalInput.trim() && !HOTWORD_SEP_TEST.test(modalInput) ? modalInput.trim().toLowerCase() : ''
-    const hotwordsModal = hotwordsOpen && list && !unsupported && h(Modal, {
+    const hotwordsModal = hotwordsDialog?.step === 'edit' && list && !unsupported && h(Modal, {
       open: true,
       title: t('hotwordsModalTitle'),
       closeLabel: t('done'),
-      onClose: () => setHotwordsOpen(false),
+      onClose: closeHotwords,
       className: 'q3-hotwords-modal',
       contentClassName: 'q3-hotwords-content',
       footer: h(React.Fragment, null,
@@ -442,9 +445,9 @@ function panel(ui) {
           variant: 'outline',
           className: 'q3-clear-all',
           disabled: savingHotwords || savedTerms.length === 0,
-          onClick: () => void saveHotwords('', () => setModalInput('')),
+          onClick: () => setHotwordsDialog({ step: 'clear', hotwords: list.hotwords }),
         }, t('hotwordsClearAll')),
-        h(Button, { variant: 'outline', onClick: () => setHotwordsOpen(false) }, t('done'))),
+        h(Button, { variant: 'outline', onClick: closeHotwords }, t('done'))),
     },
       h('div', { className: 'q3-hotwords-bar' },
         h(Input, {
@@ -505,6 +508,38 @@ function panel(ui) {
               }, IconCloseOutlineRegular ? undefined : '×'),
             ))),
     )
+    const confirming = hotwordsDialog?.step === 'clear'
+    const changed = hotwordsDialog?.step === 'changed'
+    // A background refresh can replace the entire list without changing its count.
+    if (confirming && list.hotwords !== hotwordsDialog.hotwords) setHotwordsDialog({ step: 'changed' })
+    const cancelClear = () => {
+      if (!hotwordsController.current) editHotwords()
+    }
+    const clearHotwords = () => {
+      if (!confirming || hotwordsController.current) return
+      setHotwordsDialog({ ...hotwordsDialog, error: undefined })
+      void saveHotwords('', {
+        confirmHotwords: hotwordsDialog.hotwords,
+        onSuccess: editHotwords,
+        onFailure: (error, data) => {
+          if (data?.error === 'changed') {
+            if (data.catalog) setList(prev => ({ ...prev, hotwords: data.catalog.hotwords }))
+            else void refresh()
+            setHotwordsDialog({ step: 'changed' })
+          } else setHotwordsDialog({ ...hotwordsDialog, error })
+        },
+      })
+    }
+    const clearModal = (confirming || changed) && h(Modal, {
+      open: true, tone: 'warning', title: t('hotwordsClearAll'), closeLabel: t('cancel'), onClose: cancelClear,
+      className: 'q3-remove-modal', contentClassName: 'q3-remove-content',
+      description: changed ? t('hotwordsChanged') : t('hotwordsClearQuestion', { count: savedTerms.length }),
+      footer: h(React.Fragment, null,
+        h(Button, { variant: 'outline', 'data-modal-autofocus': true, disabled: savingHotwords, onClick: cancelClear }, t('cancel')),
+        h(Button, { variant: 'primary', className: 'q3-confirm', disabled: savingHotwords || changed,
+          onClick: clearHotwords }, t('hotwordsClearAll'))),
+    }, savingHotwords ? h('progress', { 'aria-label': t('hotwordsClearAll') })
+      : hotwordsDialog.error && h('p', { role: 'alert', className: 'q3-hotwords-alert' }, t(hotwordsDialog.error)))
     const idleTimeoutMs = typeof list?.idleTimeoutMs === 'number' ? list.idleTimeoutMs : 300000
     const idleOptions = [
       ...(!IDLE_PRESETS.includes(idleTimeoutMs)
@@ -560,6 +595,7 @@ function panel(ui) {
       hotwordsRow,
       idleRow,
       hotwordsModal,
+      clearModal,
       confirm && h(Modal, {
         open: true, tone: 'warning', title: t('confirm'), closeLabel: t('cancel'), onClose: close,
         className: 'q3-remove-modal', contentClassName: 'q3-remove-content',

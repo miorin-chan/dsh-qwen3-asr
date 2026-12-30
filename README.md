@@ -88,6 +88,8 @@ Linux needs glibc 2.27+. The optional Python backends also need Windows `tar.exe
   The main row shows a count badge, a compact read-only preview, a quick-add input (**Add proper noun** / **Add**),
   and an **All hotwords** button that opens a management modal where you can batch-paste terms (comma, semicolon
   or newline separated), filter and highlight matches, remove individual terms as chips, or click **Clear all**.
+  **Clear all** shows how many saved hotwords it will remove and asks for confirmation.
+  Your draft stays in the input box whether you confirm or cancel.
   Above 16 terms, the count badge switches to warning tone and the modal shows a soft reminder
   that too many terms can dilute per-term bias.
   Hotwords are saved in the current profile and applied on the next recording without restarting a warm worker,

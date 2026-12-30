@@ -184,6 +184,9 @@ export function createManager(speech, voice) {
       if (typeof input?.hotwords !== 'string') throw error('invalid', 'Invalid hotwords.')
       try { parseHotwords(input.hotwords) } catch (failure) { throw error('invalid', failure.message) }
       if (mutation) throw busy()
+      if (input.confirmHotwords !== undefined && input.confirmHotwords !== voice.hotwordsText) {
+        throw error('changed', 'The hotword list changed. Review it before clearing.')
+      }
       mutation = voice.saveHotwords(input.hotwords)
       try { await mutation } finally { mutation = undefined }
       return catalog()

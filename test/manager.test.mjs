@@ -486,7 +486,12 @@ test('recognition hotwords validate, persist, override config and apply without 
   t.after(reloaded.dispose)
   assert.equal((await reloaded.request()).hotwords, 'TypeScript, GitHub, DeepSeek, MLX')
 
-  const cleared = await reloaded.request({ action: 'hotwords', hotwords: '' })
+  const clear = { action: 'hotwords', hotwords: '', confirmHotwords: updated.hotwords }
+  const stale = await reloaded.request({ ...clear, confirmHotwords: 'TypeScript, GitHub, DeepSeek, ONNX' }, 409)
+  assert.equal(stale.error, 'changed')
+  assert.equal(stale.catalog.hotwords, updated.hotwords)
+  assert.equal(records.get('voice').hotwords, updated.hotwords)
+  const cleared = await reloaded.request(clear)
   assert.equal(cleared.hotwords, '')
   assert.equal(records.get('voice').hotwords, '')
 
