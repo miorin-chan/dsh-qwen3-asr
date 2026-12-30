@@ -64,6 +64,17 @@ function mergeHotwordTerms(existingTerms, rawAddition) {
   return { ok: true, terms: merged, added: merged.length - existingTerms.length }
 }
 
+function pasteHotwords(event) {
+  // Single-line inputs strip line breaks before onChange can see them.
+  const text = event.clipboardData?.getData('text/plain')
+  if (!text || !/[\r\n]/.test(text)) return
+  event.preventDefault()
+  const input = event.currentTarget
+  input.setRangeText(text.replace(/[\r\n]+/g, ', '), input.selectionStart, input.selectionEnd, 'end')
+  // setRangeText doesn't fire input. Let React track the edit like ordinary typing.
+  input.dispatchEvent(new window.Event('input', { bubbles: true }))
+}
+
 function formatTitle(name) {
   return name
     .replace(' (transcribe.cpp, ', ' · ')
@@ -351,7 +362,12 @@ function panel(ui) {
     const rows = list?.models.slice().sort((a, b) => rank(b) - rank(a))
     const storedSize = list?.storedBytes ?? list?.models.reduce((sum, model) => sum + model.installed, 0)
     const savedTerms = parseHotwordTerms(list?.hotwords ?? '').terms ?? []
+    const hotwordFeedback = (raw, check) => {
+      if (!check.ok) return { tone: 'alert', text: t(check.reason === 'limit' ? 'hotwordsLimit' : 'hotwordsInvalid') }
+      if (HOTWORD_SEP_TEST.test(raw)) return { tone: 'status', text: t('hotwordsPending', { count: check.added }) }
+    }
     const quickCheck = mergeHotwordTerms(savedTerms, quickAdd)
+    const quickFeedback = hotwordFeedback(quickAdd, quickCheck)
     const commitQuickAdd = () => {
       if (savingHotwords || !quickAdd.trim() || !quickCheck.ok) return
       if (quickCheck.added === 0) setQuickAdd('')
@@ -383,9 +399,7 @@ function panel(ui) {
               ? savedTerms.join(' · ')
               : t('hotwordsMore', { items: savedTerms.slice(0, 5).join(' · '), count: savedTerms.length }))
         : undefined,
-      feedback: !quickCheck.ok
-        ? { id: 'q3-hotwords-error', tone: 'alert', text: t(quickCheck.reason === 'limit' ? 'hotwordsLimit' : 'hotwordsInvalid') }
-        : undefined,
+      feedback: quickFeedback && { id: 'q3-hotwords-feedback', ...quickFeedback },
       control: h('div', { className: 'q3-hotwords-controls' },
         h('div', { className: KNOBS_INPUT_GROUP_CLASS },
           h(Input, {
@@ -398,9 +412,10 @@ function panel(ui) {
             autoComplete: 'off',
             autoCapitalize: 'off',
             disabled: savingHotwords,
-            'aria-describedby': quickCheck.ok ? 'q3-hotwords-hint' : 'q3-hotwords-hint q3-hotwords-error',
+            'aria-describedby': quickFeedback ? 'q3-hotwords-hint q3-hotwords-feedback' : 'q3-hotwords-hint',
             'aria-invalid': !quickCheck.ok || undefined,
             onChange: e => setQuickAdd(e.currentTarget.value),
+            onPaste: pasteHotwords,
             onKeyDown: e => {
               if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
                 e.preventDefault()
@@ -423,6 +438,7 @@ function panel(ui) {
       ),
     })
     const modalCheck = mergeHotwordTerms(savedTerms, modalInput)
+    const modalFeedback = hotwordFeedback(modalInput, modalCheck)
     const commitModalAdd = () => {
       if (savingHotwords || !modalInput.trim() || !modalCheck.ok) return
       if (modalCheck.added === 0) setModalInput('')
@@ -464,6 +480,7 @@ function panel(ui) {
           'aria-describedby': 'q3-hotwords-modal-note',
           'aria-invalid': !modalCheck.ok || undefined,
           onChange: e => setModalInput(e.currentTarget.value),
+          onPaste: pasteHotwords,
           onKeyDown: e => {
             if (e.key === 'Enter' && !e.nativeEvent?.isComposing) {
               e.preventDefault()
@@ -478,14 +495,16 @@ function panel(ui) {
           onClick: commitModalAdd,
         }, t('hotwordsAdd')),
       ),
-      !modalCheck.ok
-        ? h('p', { id: 'q3-hotwords-modal-note', role: 'alert', className: 'q3-hotwords-note q3-hotwords-alert' },
-            t(modalCheck.reason === 'limit' ? 'hotwordsLimit' : 'hotwordsInvalid'))
-        : savedTerms.length > SOFT_HOTWORDS_WARN
-          ? h('p', { id: 'q3-hotwords-modal-note', role: 'status', className: 'q3-hotwords-note q3-hotwords-warn' },
+      h('div', { id: 'q3-hotwords-modal-note' },
+        modalFeedback && h('p', {
+          role: modalFeedback.tone,
+          className: modalCheck.ok ? 'q3-hotwords-note' : 'q3-hotwords-note q3-hotwords-alert',
+        }, modalFeedback.text),
+        modalCheck.ok && (savedTerms.length > SOFT_HOTWORDS_WARN
+          ? h('p', { role: 'status', className: 'q3-hotwords-note q3-hotwords-warn' },
               t('hotwordsDilution', { count: savedTerms.length }))
-          : h('p', { id: 'q3-hotwords-modal-note', role: 'status', className: 'q3-hotwords-note' },
-              t('hotwordsCapacity', { count: savedTerms.length })),
+          : h('p', { role: 'status', className: 'q3-hotwords-note' },
+              t('hotwordsCapacity', { count: savedTerms.length })))),
       savedTerms.length === 0
         ? h('p', { className: 'q3-hotwords-empty' }, t('hotwordsEmpty'))
         : h('div', { className: 'q3-hotwords-chips', role: 'list' },

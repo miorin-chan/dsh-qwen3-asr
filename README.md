@@ -85,9 +85,12 @@ Linux needs glibc 2.27+. The optional Python backends also need Windows `tar.exe
   Returning to the plugin page or passing the idle timeout refreshes status once without continuous polling.
 - **Recognition hotwords** under the model list accepts up to 32 terms (up to 64 characters each),
   deduplicated case-insensitively while preserving first-seen casing and order.
-  The main row shows a count badge, a compact read-only preview, a quick-add input (**Add proper noun** / **Add**),
-  and an **All hotwords** button that opens a management modal where you can batch-paste terms (comma, semicolon
-  or newline separated), filter and highlight matches, remove individual terms as chips, or click **Clear all**.
+  Paste a list into **Add proper noun** or **All hotwords**.
+  You can mix line breaks, commas and semicolons, including full-width punctuation.
+  Check the number of new terms after duplicates are excluded, then press Enter or click **Add**.
+  If the list exceeds a limit, you can edit the draft in place.
+  The main row shows the saved count and a preview.
+  Open **All hotwords** to highlight matches, remove individual terms or click **Clear all**.
   **Clear all** shows how many saved hotwords it will remove and asks for confirmation.
   Your draft stays in the input box whether you confirm or cancel.
   Above 16 terms, the count badge switches to warning tone and the modal shows a soft reminder
