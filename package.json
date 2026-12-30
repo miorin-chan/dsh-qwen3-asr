@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-qwen3-asr",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "type": "module",
   "description": "Transcribe speech locally with Qwen3-ASR on macOS, Windows and Linux.",
   "license": "MIT",
@@ -13,7 +13,7 @@
     "./icon": "./icon.svg"
   },
   "engines": {
-    "dsh": ">=0.4.0-rc.1 <0.4.1-0"
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
   "files": [
     "README.md",
@@ -65,7 +65,7 @@
     "@transcribe-cpp/win32-x64-cpu-vulkan": "0.6.0"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-client-ui-primitives": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.4.1-alpha.1",
     "@miorin/dsh-plugin-knobs-ui": "0.1.2",
     "@miorin/dsh-plugin-test-kit": "0.1.1",
     "esbuild": "0.28.2",
