@@ -46,7 +46,8 @@ async function exerciseController(t, fixtures, cpuOnly) {
       : { modelDirectory: process.env.QWEN3_MLX_LEGACY ?? resolve('.mlx-runtime/model') }),
   }
   assert.equal((await fetch()).status, 404)
-  const mounted = await ctx.plugin(qwen, config)
+  const mounted = ctx.plugin(qwen, config)
+  await mounted
   assert.equal(controller.catalog().providers.length, 1)
   const tool = ctx.get('tools').registered('qwen3_asr_models')
   assert.equal(tool.name, 'qwen3_asr_models')
@@ -73,7 +74,8 @@ async function exerciseController(t, fixtures, cpuOnly) {
   await mounted.dispose()
   assert.equal(controller.catalog().providers.length, 0)
   assert.equal((await fetch()).status, 404)
-  const reloaded = await ctx.plugin(qwen, config)
+  const reloaded = ctx.plugin(qwen, config)
+  await reloaded
   const snapshot = controller.catalog()
   assert.deepEqual(snapshot.providers.map(p => [p.id, p.name]), [[providerId, target.name]])
   const restored = await (await fetch()).json()
